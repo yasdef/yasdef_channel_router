@@ -1,0 +1,161 @@
+# golangci-lint v2 configuration.
+# Run with: make lint (uses the pinned binary in bin/tools, see Makefile).
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+  # Integration tests live behind a build tag; lint them too.
+  build-tags:
+    - integration
+
+linters:
+  # "standard" = errcheck, govet, ineffassign, staticcheck, unused.
+  default: standard
+  enable:
+    - asasalint # slice passed as ...any
+    - asciicheck # no homoglyphs in identifiers
+    - bidichk # no bidirectional unicode trickery
+    - bodyclose
+    - canonicalheader # HTTP header names in canonical form
+    - containedctx # no context.Context stored in structs
+    - contextcheck # no context.Background() in a call chain that has one
+    - copyloopvar
+    - dupword
+    - durationcheck
+    - err113 # no dynamic errors where a sentinel belongs
+    - errchkjson # JSON encode errors are not silently dropped
+    - errname
+    - errorlint # %w, errors.Is/As
+    - exhaustive # switches over enum-like types (channel and notification states)
+    - forbidigo # stdout discipline, see settings
+    - gocheckcompilerdirectives
+    - gochecknoglobals
+    - gocritic
+    - godot # comments end in a period
+    - goprintffuncname
+    - gosec
+    - makezero
+    - misspell
+    - musttag # structs passed to encoding/json carry json tags
+    - nakedret
+    - nilerr
+    - nilnesserr
+    - noctx
+    - nolintlint # every nolint must be specific and explained
+    - perfsprint
+    - predeclared
+    - reassign
+    - revive
+    - sloglint # structured logging discipline
+    - testifylint
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+
+  settings:
+    errcheck:
+      check-type-assertions: true
+      check-blank: true
+    exhaustive:
+      default-signifies-exhaustive: true
+    forbidigo:
+      forbid:
+        # In `channel` mode stdout IS the MCP transport to Claude Code. A stray
+        # print corrupts the JSON-RPC stream and silently breaks the channel.
+        - pattern: ^fmt\.Print.*$
+          msg: stdout is the MCP transport in channel mode; log with log/slog to stderr
+        - pattern: ^os\.Stdout$
+          msg: only internal/mcpchannel (MCP transport) and cmd/ (version output) may touch os.Stdout
+        - pattern: ^(log\.(Print|Fatal|Panic).*|print|println)$
+          msg: use the structured logger (log/slog)
+    gocritic:
+      enabled-tags: [diagnostic, style, performance]
+      disabled-checks:
+        - whyNoLint # nolintlint covers this
+        # Protocol frames and API models are value types by design; at the
+        # rates this service moves them, pointers would trade clarity for nothing.
+        - hugeParam
+        - rangeValCopy
+    gosec:
+      excludes:
+        - G304 # file paths (token, instructions) come from operator configuration
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment # readability wins over padding
+        - shadow # flags the standard `if err := f(); err != nil` idiom
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: indent-error-flow
+        - name: errorf
+        - name: context-as-argument
+          arguments:
+            - allowTypesBefore: "*testing.T"
+        - name: context-keys-type
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: increment-decrement
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: unreachable-code
+        - name: redefines-builtin-id
+    sloglint:
+      no-mixed-args: true
+      kv-only: false
+      attr-only: true
+      static-msg: false
+      no-raw-keys: false
+      key-naming-case: snake
+    staticcheck:
+      checks: ["all"]
+
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - std-error-handling
+    rules:
+      # Test code trades some rigour for readability.
+      - path: _test\.go
+        linters:
+          - err113
+          - forbidigo
+          - gochecknoglobals
+          - gocritic
+          - gosec
+          - unparam
+      # Build metadata (version, commit) is legitimately package-level.
+      - path: (cmd/.*\.go|internal/version/.*\.go)
+        linters:
+          - gochecknoglobals
+      # The MCP transport owns stdout; cmd/ prints `version` output.
+      - path: (internal/mcpchannel/.*\.go|cmd/.*\.go)
+        text: os\.Stdout
+        linters:
+          - forbidigo
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/yasdef/yasdef_channel_router

@@ -1,0 +1,462 @@
+openapi: 3.1.0
+info:
+  title: yasdef_channel_router control API
+  version: 1.0.0-draft
+  summary: Push prompts into running Claude Code sessions through Claude Code Channels.
+  description: |
+    Local control API of yasdef_channel_router. Behaviour and semantics are specified in
+    spec/control-api.md; this file is the schema contract. The server listens on a loopback
+    address only (default 127.0.0.1:8790, published in <state-dir>/router.json).
+servers:
+  - url: http://127.0.0.1:8790
+    description: Default local router
+security:
+  - bearerToken: []
+tags:
+  - name: health
+    description: Liveness for preflight checks.
+  - name: channels
+    description: Inventory and status of channels (one per Claude Code session).
+  - name: notifications
+    description: Delivery of channel events into sessions.
+
+paths:
+  /healthz:
+    get:
+      operationId: getHealth
+      tags: [health]
+      summary: Liveness and basic facts; no authentication
+      security: []
+      responses:
+        "200":
+          description: Router is running
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+        "503":
+          description: Router is shutting down
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Health" }
+
+  /v1/channels:
+    get:
+      operationId: getAllChannels
+      tags: [channels]
+      summary: List registered, ready and recently disconnected channels
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [registered, ready, disconnected, all]
+            default: all
+        - name: includeSession
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: Channels, oldest registration first
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [channels]
+                properties:
+                  channels:
+                    type: array
+                    items: { $ref: "#/components/schemas/ChannelSummary" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+
+  /v1/channels/{channelId}/status:
+    get:
+      operationId: requestStatusByChannelId
+      tags: [channels]
+      summary: Channel state, shim, MCP handshake, counters and best-effort Claude session status
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+        - name: refreshSession
+          in: query
+          schema: { type: boolean, default: false }
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: Channel status
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ChannelStatus" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+  /v1/channels/{channelId}/notifications:
+    post:
+      operationId: notifyChannelByChannelId
+      tags: [notifications]
+      summary: Deliver content as a channel event to the session (ordered, at-most-once)
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+        - name: Idempotency-Key
+          in: header
+          schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,128}$" }
+        - $ref: "#/components/parameters/RequestId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NotifyRequest" }
+      responses:
+        "202":
+          description: Notification created; state as of the response
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotifyResponse" }
+        "200":
+          description: Idempotent replay of an earlier notification with the same key and body
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/NotifyResponse" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "413": { $ref: "#/components/responses/Error" }
+        "415": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+        "503": { $ref: "#/components/responses/Error" }
+
+  /v1/channels/{channelId}/notifications/{notificationId}:
+    get:
+      operationId: getNotificationById
+      tags: [notifications]
+      summary: Delivery state of an earlier notification
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+        - name: notificationId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: "#/components/parameters/RequestId"
+      responses:
+        "200":
+          description: Notification
+          headers:
+            X-Request-Id: { $ref: "#/components/headers/RequestId" }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Notification" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
+components:
+  securitySchemes:
+    bearerToken:
+      type: http
+      scheme: bearer
+      description: Contents of <state-dir>/token (64 hex characters).
+
+  parameters:
+    ChannelId:
+      name: channelId
+      in: path
+      required: true
+      schema: { $ref: "#/components/schemas/ChannelId" }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, pattern: "^[A-Za-z0-9._-]{1,128}$" }
+
+  headers:
+    RequestId:
+      description: Echo of the caller's X-Request-Id, or a generated one.
+      schema: { type: string }
+
+  responses:
+    Error:
+      description: Error; see spec/control-api.md for codes per status
+      headers:
+        X-Request-Id: { $ref: "#/components/headers/RequestId" }
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+
+  schemas:
+    ChannelId:
+      type: string
+      pattern: "^[A-Za-z0-9_-]{1,128}$"
+      examples: ["implementer_0d9f6a2e-3c1b-4f7a-9e2d-1b2c3d4e5f60"]
+
+    Timestamp:
+      type: string
+      format: date-time
+      description: RFC 3339, UTC, millisecond precision.
+
+    Health:
+      type: object
+      additionalProperties: false
+      required: [status, version, uptimeSeconds, channelsReady]
+      properties:
+        status: { type: string, enum: [ok, shutting_down] }
+        version: { type: string }
+        uptimeSeconds: { type: integer, minimum: 0 }
+        channelsReady: { type: integer, minimum: 0 }
+
+    ChannelState:
+      type: string
+      enum: [registered, ready, disconnected]
+
+    McpInfo:
+      type: object
+      additionalProperties: false
+      required: [initialized, clientName, clientVersion, protocolVersion]
+      properties:
+        initialized: { type: boolean }
+        clientName: { type: [string, "null"] }
+        clientVersion: { type: [string, "null"] }
+        protocolVersion: { type: [string, "null"] }
+
+    ShimInfo:
+      type: object
+      additionalProperties: false
+      required: [pid, ppid, version]
+      properties:
+        pid: { type: integer }
+        ppid: { type: integer }
+        version: { type: string }
+
+    NotificationCounters:
+      type: object
+      additionalProperties: false
+      required: [accepted, written, failed, pending, lastNotificationId, lastWrittenAt]
+      properties:
+        accepted: { type: integer, minimum: 0, description: Total accepted since registration }
+        written: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0, description: "Accepted or forwarded, not yet terminal" }
+        lastNotificationId: { type: [string, "null"], format: uuid }
+        lastWrittenAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+
+    SessionInfo:
+      type: object
+      description: Copied from the matching `claude agents --json` entry.
+      additionalProperties: false
+      required: [pid, sessionId, name, kind, cwd, status, waitingFor]
+      properties:
+        pid: { type: [integer, "null"] }
+        sessionId: { type: [string, "null"] }
+        name: { type: [string, "null"] }
+        kind: { type: [string, "null"], examples: [interactive, background] }
+        cwd: { type: [string, "null"] }
+        status:
+          type: [string, "null"]
+          description: Known values busy, waiting, idle; other values are passed through.
+        waitingFor: { type: [string, "null"] }
+
+    SessionResolution:
+      type: object
+      additionalProperties: false
+      required: [resolvedBy, checkedAt, error]
+      properties:
+        resolvedBy: { type: string, enum: [pid, name, none] }
+        checkedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        error:
+          type: [string, "null"]
+          enum:
+            - no_matching_session
+            - claude_cli_not_found
+            - claude_cli_failed
+            - claude_cli_timeout
+            - unparseable_output
+            - disabled
+            - null
+
+    ChannelSummary:
+      type: object
+      additionalProperties: false
+      required: [channelId, state, registeredAt, lastSeenAt, disconnectedAt, mcp]
+      properties:
+        channelId: { $ref: "#/components/schemas/ChannelId" }
+        state: { $ref: "#/components/schemas/ChannelState" }
+        registeredAt: { $ref: "#/components/schemas/Timestamp" }
+        lastSeenAt: { $ref: "#/components/schemas/Timestamp" }
+        disconnectedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        mcp: { $ref: "#/components/schemas/McpInfo" }
+        session:
+          description: Present only with includeSession=true.
+          oneOf:
+            - $ref: "#/components/schemas/SessionInfo"
+            - type: "null"
+        sessionResolution:
+          description: Present only with includeSession=true.
+          $ref: "#/components/schemas/SessionResolution"
+
+    ChannelStatus:
+      type: object
+      additionalProperties: false
+      required:
+        [channelId, state, registeredAt, lastSeenAt, disconnectedAt, mcp, shim,
+         notifications, session, sessionResolution]
+      properties:
+        channelId: { $ref: "#/components/schemas/ChannelId" }
+        state: { $ref: "#/components/schemas/ChannelState" }
+        registeredAt: { $ref: "#/components/schemas/Timestamp" }
+        lastSeenAt: { $ref: "#/components/schemas/Timestamp" }
+        disconnectedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        mcp: { $ref: "#/components/schemas/McpInfo" }
+        shim: { $ref: "#/components/schemas/ShimInfo" }
+        notifications: { $ref: "#/components/schemas/NotificationCounters" }
+        session:
+          oneOf:
+            - $ref: "#/components/schemas/SessionInfo"
+            - type: "null"
+        sessionResolution: { $ref: "#/components/schemas/SessionResolution" }
+
+    Meta:
+      type: object
+      maxProperties: 16
+      propertyNames: { pattern: "^[A-Za-z0-9_]{1,64}$" }
+      additionalProperties: { type: string, maxLength: 1024 }
+      description: Reserved keys channel_id, notification_id and source are rejected on input.
+
+    NotifyRequest:
+      type: object
+      additionalProperties: false
+      required: [content]
+      properties:
+        content:
+          type: string
+          minLength: 1
+          description: UTF-8; at most --max-content-bytes bytes (default 65536).
+        meta: { $ref: "#/components/schemas/Meta" }
+        waitFor:
+          type: string
+          enum: [accepted, written]
+          default: accepted
+        timeoutMs:
+          type: integer
+          minimum: 1
+          maximum: 30000
+          default: 2000
+          description: Only meaningful with waitFor=written.
+
+    NotificationState:
+      type: string
+      enum: [accepted, forwarded, written, failed]
+
+    FailureReason:
+      type: [string, "null"]
+      enum:
+        - channel_disconnected
+        - outcome_unknown
+        - shim_write_error
+        - router_shutdown
+        - null
+
+    # Base without additionalProperties so that allOf extensions validate;
+    # closed variants below use unevaluatedProperties (JSON Schema 2020-12).
+    NotificationBase:
+      type: object
+      required:
+        [notificationId, channelId, state, createdAt, forwardedAt, writtenAt, failedAt,
+         failureReason, contentBytes, contentSha256, meta, idempotencyKey]
+      properties:
+        notificationId: { type: string, format: uuid, description: UUIDv7 }
+        channelId: { $ref: "#/components/schemas/ChannelId" }
+        state: { $ref: "#/components/schemas/NotificationState" }
+        createdAt: { $ref: "#/components/schemas/Timestamp" }
+        forwardedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        writtenAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        failedAt:
+          oneOf:
+            - $ref: "#/components/schemas/Timestamp"
+            - type: "null"
+        failureReason: { $ref: "#/components/schemas/FailureReason" }
+        contentBytes: { type: integer, minimum: 1 }
+        contentSha256: { type: string, pattern: "^[0-9a-f]{64}$" }
+        meta:
+          type: object
+          description: Meta as delivered to Claude Code, reserved keys included.
+          additionalProperties: { type: string }
+        idempotencyKey: { type: [string, "null"] }
+
+    Notification:
+      allOf:
+        - $ref: "#/components/schemas/NotificationBase"
+      unevaluatedProperties: false
+
+    NotifyResponse:
+      allOf:
+        - $ref: "#/components/schemas/NotificationBase"
+        - type: object
+          required: [waitTimedOut]
+          properties:
+            waitTimedOut: { type: boolean }
+      unevaluatedProperties: false
+
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, requestId]
+          properties:
+            code:
+              type: string
+              enum:
+                - unauthorized
+                - forbidden_host
+                - invalid_request
+                - invalid_channel_id
+                - invalid_content
+                - invalid_meta
+                - reserved_meta_key
+                - channel_not_found
+                - notification_not_found
+                - channel_not_ready
+                - channel_not_connected
+                - idempotency_key_conflict
+                - content_too_large
+                - unsupported_media_type
+                - too_many_pending
+                - shutting_down
+                - internal
+            message: { type: string }
+            requestId: { type: string }

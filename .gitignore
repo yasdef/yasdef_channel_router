@@ -1,0 +1,59 @@
+# --- Go -----------------------------------------------------------------
+# Binaries and build output
+bin/
+dist/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.out
+coverage.html
+# Delve binaries left behind by the VS Code Go debugger
+__debug_bin*
+
+# Go workspace files (machine-local by nature)
+go.work
+go.work.sum
+
+# This module vendors nothing
+vendor/
+
+# Tool caches (golangci-lint cache, etc.)
+.cache/
+
+# Fuzz corpora under testdata/fuzz/ are regression inputs: keep them committed.
+
+# --- VS Code ------------------------------------------------------------
+# Shared configuration may be committed (settings.json, extensions.json,
+# launch.json, tasks.json); everything machine-local is not.
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+!.vscode/tasks.json
+.vscode-test/
+*.code-workspace
+.history/
+
+# --- Editors / OS -------------------------------------------------------
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+
+# --- Local secrets, env and logs -----------------------------------------
+# The router keeps its token and runtime files in ~/.yasdef/channel_router,
+# never in the repository.
+.env
+.env.*
+!.env.example
+*.local
+*.log
+tmp/
