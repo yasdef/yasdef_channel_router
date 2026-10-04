@@ -13,10 +13,12 @@ spec document before changing behaviour.** If a change has to differ from the
 spec, update the spec in the same change and say why. Silent drift between
 spec and code is a defect.
 
-Status: specification stage (spec v0.2, deliberately minimal). The first code
-should follow `spec/architecture.md` (package layout) and `spec/quality.md`
-(tests). Out-of-scope items in `spec/README.md` stay out until the user brings
-them in.
+Status: specification stage (spec v0.2, deliberately minimal). **Work follows
+`spec/implementation_plan.md`:** take the first unchecked task of the current
+milestone, and tick its checkbox in the same change that completes it. Don't
+start a milestone before its dependencies' exit criteria hold. Code follows
+`spec/architecture.md` (package layout) and `spec/quality.md` (tests).
+Out-of-scope items in `spec/README.md` stay out until the user brings them in.
 
 ## Commands
 
@@ -60,7 +62,8 @@ Breaking one of these is a defect even if the tests pass.
 4. **Local only, guarded against web pages.** HTTP binds loopback only, the
    `Host` header is checked, and POST bodies must be `application/json`. There
    is no token, by design (D-2). The socket is 0600 inside a 0700 directory.
-   Notification content is never logged.
+   Notification content is never logged, at any level, in either process. No
+   `mcp.LoggingTransport` outside the M0 spike.
 5. **The shim's failure behaviour is the spec's.** Exit 2 on a bad channel
    ID. One retry after 5 s when the router is unreachable or the link drops,
    then exit 1 (D-7). Exit 0 when stdin closes. Don't add retry loops or
@@ -105,7 +108,10 @@ separate responsibility.
 - Whoever starts a goroutine owns its shutdown. A short comment says how it
   ends.
 - Writes to one link connection are serialized by its mutex; one reader
-  goroutine per connection handles incoming frames.
+  goroutine per connection handles incoming frames. `ok` is always the first
+  frame: registration holds that mutex until `ok` is written.
+- Lock order: the connection's write lock, then the registry lock, never the
+  reverse.
 - Hold a mutex for the shortest span possible, and never during network I/O
   other than the link write it protects.
 - Timeouts and delays (ack timeout, retry delay) are parameters, so tests run

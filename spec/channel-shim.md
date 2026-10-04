@@ -42,7 +42,7 @@ claude --model Sonnet --name implementer_<uuid> \
 | Transport | stdio. **stdout carries only MCP JSON-RPC**, written by the SDK. All logs go to stderr, which Claude Code keeps in its debug log. |
 | `serverInfo` | `{"name": "yasdef_channel", "version": "<build version>"}` |
 | Capabilities | `{"experimental": {"claude/channel": {}}}` only: no tools, resources, prompts, or permission relay. Permission prompts stay in the terminal. |
-| Protocol version | Negotiated by the official Go SDK (v1.6.0 supports up to `2026-06-30`). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision. A unit test pins this. |
+| Protocol version | Negotiated by the official Go SDK v1.8.0, with `ServerOptions.SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (D-4). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision, and the SDK supports it unless excluded. A client asking for an excluded version gets the newest allowed one, or an `unsupported protocol version` error. A unit test pins this. |
 | `instructions` | Built-in text; see 1.3 |
 
 ### 1.3 `instructions`
@@ -78,6 +78,7 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 - **Framing:** UTF-8 JSON objects, one per line, each at most 1 MiB.
 - **Errors:** invalid JSON, an oversized frame, or an unknown `type` is a protocol error, and the receiver closes the connection.
 - **No version field:** both ends are the same binary (D-1).
+- **Order:** the router's first frame on a connection is always `ok` or `error`; `notify` frames come only after `ok` (architecture.md, Registration). A shim that receives anything else first treats it as a protocol error: it closes the connection and applies D-7.
 
 | Direction | Frame | When |
 |---|---|---|

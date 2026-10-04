@@ -14,6 +14,7 @@
 | [channel-shim.md](channel-shim.md) | The MCP contract with Claude Code, and the shim ↔ router link protocol |
 | [operations.md](operations.md) | Configuration, files, security, logging, running, preflight checklist, troubleshooting |
 | [quality.md](quality.md) | Test strategy, quality gates, linting, definition of done |
+| [implementation_plan.md](implementation_plan.md) | Milestones M0–M6 with tasks and exit criteria; the order in which the spec gets built |
 
 The machine-readable API contract (OpenAPI 3.1) is a project artifact rather than part of the spec. It lives at the repository root: [../openapi.yaml](../openapi.yaml).
 
@@ -99,7 +100,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 |---|---|
 | NFR-1 Security | The HTTP API binds a loopback address only. It checks the `Host` header against DNS rebinding and requires `Content-Type: application/json` on POST; together these stop web pages from injecting prompts. The link socket is mode 0600 inside a 0700 directory. Notification content is never logged. This assumes a single-user machine (D-2). |
 | NFR-2 Robustness | The request body is at most 64 KiB and a link frame at most 1 MiB. At most 1000 notification records are kept. Shutdown on SIGINT and SIGTERM is graceful. |
-| NFR-3 Compatibility | Tested against Claude Code 2.1.287. The shim must never negotiate MCP protocol revision `2026-07-28` (see channel-shim.md). |
+| NFR-3 Compatibility | Tested against Claude Code 2.1.287. The shim must never negotiate MCP protocol revision `2026-07-28`; the SDK's `SupportedProtocolVersions` option enforces this (D-4, channel-shim.md). |
 | NFR-4 Observability | Structured logs carrying `channel_id` and `notification_id`. Every API error has a stable machine-readable code. |
 | NFR-5 Quality | The gates in [quality.md](quality.md) pass. |
 
@@ -110,7 +111,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | D-1 | One binary with the subcommands `serve`, `channel`, and `version`. | One artifact; the shim and router always match. |
 | D-2 | HTTP/JSON on loopback TCP (default `127.0.0.1:8790`) with no auth token. A `Host` check and requiring JSON on POST block browser-based attacks. | On a single-user machine, a token adds little: any process of that user can already change Claude Code's configuration. The realistic remote threat is a web page, and the two checks stop it. A token is a later candidate. |
 | D-3 | The link is a Unix socket carrying newline-delimited JSON with four frame types. It has no version field. | Easy to debug. Both ends are the same binary (D-1). |
-| D-4 | MCP uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk`, v1.6.0 as in `yasdef_knowledgebase_mcp`). The channel capability is set through `ServerOptions.Capabilities.Experimental`. `notifications/claude/channel` is sent by a transport wrapper that writes a JSON-RPC notification on the SDK connection; `Connection.Write` is documented as safe for concurrent calls. | The SDK handles the MCP lifecycle and version negotiation. Fallback: a minimal JSON-RPC stdio layer. |
+| D-4 | MCP uses the official Go SDK (`github.com/modelcontextprotocol/go-sdk`) **v1.8.0**, with `ServerOptions.SupportedProtocolVersions` restricted to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05`. The channel capability is set through `ServerOptions.Capabilities.Experimental`. `notifications/claude/channel` is sent by a transport wrapper that writes a JSON-RPC notification on the SDK connection; `Connection.Write` is documented as safe for concurrent calls. | The SDK handles the MCP lifecycle and version negotiation. v1.8.0 supports `2026-07-28`, which Claude Code won't register as a channel, but it can be told to exclude that version, so NFR-3 becomes a setting rather than luck. v1.6.0 can't be restricted, and its newest version is a draft (`2026-06-30`). Decided 2026-10-04. Fallback: a minimal JSON-RPC stdio layer. |
 | D-5 | All state is in memory. | A restart loses only in-flight work; shims follow D-7. |
 | D-6 | Asynchronous notify without queues. The handler writes the frame to the link inline and returns 202. The shim's `ack` moves the notification to `written`; a link loss or an ack timeout (5 s) moves it to `failed`. No retries, no idempotency. Notifications are forwarded at once even while the session is busy; Claude Code then delivers them on its next turn. | Natural in Go, and the order of sequential calls is kept without a queue. The router never holds notifications back; timing is the caller's choice. |
 | D-7 | The shim retries once: when the router can't be reached or the link drops, it waits 5 s and tries again, and exits if that fails. Each incident gets one retry. | Simplest behaviour that fails visibly: Claude Code shows the server as failed in `/mcp`. Exponential backoff is a later candidate. |

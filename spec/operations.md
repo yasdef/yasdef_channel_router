@@ -46,7 +46,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 - **Network exposure:** HTTP binds a loopback address only.
 - **HTTP server:** `ReadHeaderTimeout` 5 s and the 64 KiB body limit. Panics are recovered into 500 `internal`.
 - **Link:** socket mode 0600 inside a 0700 directory. A shim can only receive notifications for its own channel.
-- **Data handling:** notification content is never logged at any level; logs record `content_bytes`.
+- **Data handling:** notification content is never logged at any level, debug included; logs record `content_bytes`. This applies to the shim as well: Claude Code stores an MCP server's stderr in its own debug log, so shim logs end up under `~/.claude/debug`. Debug logs may record JSON-RPC method names, the negotiated protocol version, and client info, but never message parameters. The SDK's `LoggingTransport` is therefore not used (it logs whole messages).
 
 ## Logging
 

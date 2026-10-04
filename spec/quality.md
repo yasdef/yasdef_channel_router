@@ -39,6 +39,7 @@
     - the notification lifecycle: `written`, `shim_error`, `channel_lost`, `timeout`, and a late ack being ignored;
     - the 1000-record cap;
     - rejecting a duplicate ID, while re-registering the same ID after its connection closed succeeds, and a stale cleanup never removes a newer registration;
+    - a POST during registration, made deterministic with an unexported test hook between the registry insert and the `ok` write: the shim side reads `ok` first, then `notify`;
     - removing a channel on disconnect.
   - **`link`:** the frame codec (round trip, invalid JSON, oversized frame, unknown type).
   - **`shim`:**
@@ -57,7 +58,7 @@
 
 Each test builds the binary and runs `serve` with a temporary socket path and a free port. The shim runs under a **fake MCP client** speaking raw JSON-RPC over its stdin and stdout.
 
-1. **Main path.** The handshake completes, then the channel appears in `GET /v1/channels`. A POST returns 202 with state `sent`. Polling `getNotificationById` reaches `written`. The fake client has received exactly one `notifications/claude/channel` with the expected content, and nothing on stdout failed to parse.
+1. **Main path.** The handshake completes, then the channel appears in `GET /v1/channels`. A POST returns 202 with state `sent`. Polling `getNotificationById` reaches `written`. The fake client has received exactly one `notifications/claude/channel` with the expected content, and nothing on stdout failed to parse. Both processes run at `--log-level debug`, and the content carries a unique marker that must not appear in either process's stderr (the "never logged" rule).
 2. **Disconnect.** Closing the shim's stdin makes the shim exit 0. The channel disappears, and a POST then gets 404.
 3. **Router starts late.** Start the shim first, then the router within the retry delay: the shim registers on its retry. A variant where the router never starts: the shim exits 1.
 4. **Duplicate ID.** A second shim with the same ID is rejected, retries once, then exits 1, while the first stays registered.

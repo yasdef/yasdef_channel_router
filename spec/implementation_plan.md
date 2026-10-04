@@ -1,0 +1,277 @@
+# Implementation plan — yasdef_channel_router MVP
+
+Part of the spec. Implements spec v0.2 (the other documents in `spec/`) and
+the contract in `openapi.yaml` at the repository root. The order is
+risk-first. Milestone 0 checks the parts that depend on Claude Code's
+behaviour before any polished code is written; everything after it is
+ordinary Go that we control.
+
+## How to use this plan
+
+- Work on the first unchecked task of the current milestone. Tick its checkbox
+  in the same change that completes it.
+- A milestone is done when its exit criteria hold. Each milestone ends with
+  `make all` green (from milestone 4 on, `make ci`) and a commit by the user.
+- If reality differs from the spec, update the spec in the same change
+  (AGENTS.md). Milestone 0 exists to find such differences early.
+- Dependencies are added only where a task says so: the MCP Go SDK in M0,
+  testify in M1. Both are approved by the spec (D-4, D-9).
+
+| # | Milestone | Depends on |
+|---|---|---|
+| M0 | Spike against real Claude Code | — |
+| M1 | `internal/link` | — |
+| M2 | `internal/router` | M1 |
+| M3 | `internal/shim` (grown from the spike) | M0, M1 |
+| M4 | `cmd` wiring and integration tests | M2, M3 |
+| M5 | Manual end-to-end check, `v0.1.0` | M4 |
+| M6 | E1b coordinator (in `review42_experiments`) | M5 |
+
+M2 and M3 can be done in either order.
+
+## Findings to carry into the work
+
+- **F-1 — SDK version and MCP protocol `2026-07-28`** (checked and decided
+  2026-10-04). The MCP Go SDK v1.8.0 supports `2026-07-28` and treats it as
+  its latest version; Claude Code doesn't register a channel server that
+  negotiates that revision. v1.8.0 offers
+  `ServerOptions.SupportedProtocolVersions` to narrow what the server
+  negotiates; v1.6.0 has no such option, and its latest version is a draft
+  (`2026-06-30`). **Decision (spec D-4):** v1.8.0, with
+  `SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`,
+  and `2024-11-05`.
+- **F-2 — Unix socket paths on macOS** are limited to about 104 bytes.
+  `t.TempDir()` paths under `/var/folders/…` often exceed that, and binding
+  then fails. Tests that create sockets use a short directory from
+  `os.MkdirTemp("/tmp", "ycr-")`, removed in `t.Cleanup`.
+- **F-3 — Discovering the port in tests.** With `--listen 127.0.0.1:0` the OS
+  picks the port. The router logs the actual address in its `router started`
+  line (attribute `listen`), and integration tests read it from there.
+
+---
+
+## M0 — Spike against real Claude Code
+
+Goal: prove the shim's Claude Code side end to end and answer the open
+questions. The spike code is **kept**: its MCP part becomes the start of
+`internal/shim` and is cleaned up in M3.
+
+- [ ] Add `github.com/modelcontextprotocol/go-sdk` v1.8.0 (D-4, F-1).
+- [ ] `cmd/yasdef-channel-router/main.go`: minimal dispatch with only the
+      `channel` subcommand. `serve` and `version` come in M4.
+- [ ] `internal/shim`: an MCP server over stdio with `serverInfo.name`
+      `yasdef_channel`, the capability `experimental["claude/channel"]`, the
+      `instructions` text from channel-shim.md §1.3, and
+      `SupportedProtocolVersions` as in F-1.
+- [ ] Transport wrapper around `StdioTransport` that keeps the
+      `mcp.Connection`, plus `emit(ctx, content)`. `emit` writes a
+      `jsonrpc.Request` with no ID: method `notifications/claude/channel`,
+      params `{"content": …}`.
+- [ ] Temporary spike trigger, removed in M3: after `notifications/initialized`,
+      wait `YASDEF_SPIKE_DELAY` (for example `15s`), then emit
+      `YASDEF_SPIKE_CONTENT`.
+- [ ] Traffic log for the spike: wrap the transport in `mcp.LoggingTransport`
+      and write to the file named by `YASDEF_SPIKE_LOG`. It records the
+      `initialize` request (protocol version, client info) and everything else
+      Claude Code sends. **This is the only allowed exception to "content is
+      never logged" (operations.md):** the log records full messages, so it
+      lives in the scratch directory outside the repo, is used only with
+      made-up prompts, and is removed in M3.
+- [ ] Run the experiments in a scratch directory outside the repo (for
+      example `/tmp/yasdef-spike`) with Claude Code 2.1.287, using a
+      per-session MCP config. Record each result:
+  - [ ] **E-1 (Q-1):** launch with
+        `claude --name spike_<n> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel -- "Say hi"`.
+        Does the startup notice name `server:yasdef_channel`? Does a consent
+        dialog appear? Is the prompt after `--` submitted?
+  - [ ] **E-2 (D-4):** with the session idle, the timer fires. Does
+        `← yasdef_channel: …` appear, and does the session start a turn by
+        itself?
+  - [ ] **E-3 (Q-2):** launch without the development-channels flag, so it's a
+        plain MCP server. Is the event dropped? Does anything in the traffic
+        log differ from E-1?
+  - [ ] **E-4:** which protocol version Claude Code proposes in `initialize`,
+        and which one gets negotiated (from the traffic log).
+  - [ ] **E-5 (Q-3, optional):** about 60 KiB of content. Does it arrive
+        intact?
+  - [ ] **E-6 (optional):** make the timer fire while the session is busy.
+        Is the event delivered on the next turn?
+  - [ ] Fallback, only if E-1 fails to load the server: a project `.mcp.json`
+        in the scratch directory.
+- [ ] Record the answers in `spec/README.md`: Q-1 to Q-3, plus the protocol
+      version Claude Code proposes and the one negotiated (E-4). Update the
+      launch recipe in channel-shim.md if E-1 required changes. If E-4 shows
+      the restricted versions don't work with Claude Code, stop and revisit
+      D-4 with the user.
+
+**Exit:** Q-1 and Q-2 answered, D-4 confirmed by E-2 and E-4, and the spec
+updated. `make all` green (lint clean); unit tests come in M3.
+
+## M1 — `internal/link`
+
+- [ ] Add `github.com/stretchr/testify`.
+- [ ] Frame types `hello{channelId, pid}`, `ok`, `error{code, message}`,
+      `notify{id, content}`, `ack{id, error?}`, distinguished by a `type` field.
+      Error-code constants `channel_id_in_use` and `invalid_channel_id`.
+- [ ] `ValidChannelID`, the shared check for `^[A-Za-z0-9_-]{1,128}$`.
+- [ ] An encoder that writes one JSON object per line, and a decoder that
+      enforces the 1 MiB line limit. Sentinel errors for an oversized frame,
+      malformed JSON, and an unknown type.
+- [ ] Tests: a round trip per frame type, oversized frame, malformed JSON,
+      unknown type, channel-ID validation.
+- [ ] `FuzzDecodeFrame` with a seed corpus in `testdata/fuzz/`.
+
+**Exit:** `make all` green.
+
+## M2 — `internal/router`
+
+- [ ] **Registry:** a map from channel ID to connection, behind an RWMutex.
+      `Register` returns a sentinel for `channel_id_in_use`.
+      `Remove(id, conn)` deletes only if the ID still maps to that connection.
+      `List` returns channels oldest first. Each entry holds `connectedAt`,
+      `shimPid`, and the counters `sent`, `written`, `failed`,
+      `lastWrittenAt`.
+- [ ] **Notification records:** IDs of 16 random bytes in hex from
+      `crypto/rand`; states `sent`, then `written` or
+      `failed{shim_error|channel_lost|timeout}`. The first terminal state
+      wins, and a late ack is logged at debug level and ignored. A
+      `time.AfterFunc` timer (the ack timeout is a parameter) is stopped on
+      the terminal state. At most 1000 records, the oldest evicted first.
+      Records outlive their channel.
+- [ ] **Link connection:** frame writes serialized by a mutex. One reader
+      goroutine per connection that applies acks. When the connection
+      closes, that goroutine is the single cleanup path: remove the ID only
+      if it still maps to this connection, fail the channel's records still
+      in `sent` with `channel_lost`, then close.
+- [ ] **Listener:** create the socket directory with mode 0700, remove a stale
+      socket file, bind, and set mode 0600. For each connection: read
+      `hello`, validate the ID, then register and reply `ok`, or reply
+      `error` and close. Whichever side detects a broken link closes the
+      socket (architecture.md, Disconnect).
+      **`ok` must be the first frame on the connection:** registration holds
+      the connection's write lock from the registry insert until `ok` is
+      written, and notify handlers take the same lock, so a POST arriving
+      during registration waits. If writing `ok` fails, remove the
+      registration and close. Lock order is the connection lock, then the
+      registry lock, never the reverse (architecture.md, Registration).
+- [ ] **HTTP API** for the five operations in control-api.md:
+  - Guards: the `Host` check on every request (403), `application/json` on
+    POST (415), `MaxBytesReader` of 64 KiB (413).
+  - Strict JSON decoding, and the error envelope built from one code table.
+  - `ReadHeaderTimeout` of 5 s, and panic recovery into a 500 `internal`.
+- [ ] **Notify handler order:** create the record, then write the frame under
+      the connection lock. On a write error, mark the record
+      `failed{channel_lost}`, close the connection, and return 502. Otherwise
+      return 202.
+- [ ] Logging as in operations.md. Content is never logged; only
+      `content_bytes`.
+- [ ] Unit tests for everything listed for `router` in quality.md, using
+      `httptest` and real Unix sockets in short temporary directories (F-2):
+  - every endpoint and error code;
+  - the guards;
+  - every transition of the notification lifecycle, plus the late ack;
+  - the record cap;
+  - duplicate rejection, re-registering after a close, and a stale cleanup
+    not removing a newer registration;
+  - a POST during registration, made deterministic by an unexported test
+    hook that pauses between the registry insert and the `ok` write: the
+    shim side must read `ok`, then `notify`;
+  - removing a channel on disconnect.
+
+**Exit:** `make all` green; `make cover` shows `internal/router` at 80 % or
+more.
+
+## M3 — `internal/shim` (grown from the spike)
+
+- [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables, and
+      `mcp.LoggingTransport` completely. That transport logs whole messages,
+      including notification content, which would also land in Claude Code's
+      debug log, because Claude Code stores an MCP server's stderr there.
+      Debug logging comes from our own code and may record JSON-RPC method
+      names, the negotiated protocol version, client info, and
+      `content_bytes`. Never `params.content`.
+- [ ] Configuration: the channel ID from `--id`, falling back to
+      `YASDEF_CHANNEL_ID`, then validated (invalid means exit 2). The socket
+      from `--socket`, falling back to `YASDEF_ROUTER_SOCKET`, then the default
+      path.
+- [ ] Link client: after `notifications/initialized`, dial the socket, send
+      `hello`, and wait for `ok` or `error`. Any other first frame is a
+      protocol error: close and apply D-7. For each `notify`, emit the
+      notification, then send `ack`, or `ack{error}` if writing failed.
+- [ ] Retry rule D-7, with an injected dialer and delay: one retry per
+      incident, where an `error` frame counts as a failure. Exit 1 when the
+      retry fails; a successful retry resets the rule.
+- [ ] Lifecycle: stdin EOF, SIGTERM, or SIGINT closes the link and exits 0.
+      Signals are handled in `cmd`; the shim exposes `Run(ctx)` and an
+      exit-status mapping.
+- [ ] Unit tests for everything listed for `shim` in quality.md, using
+      `mcp.NewInMemoryTransports()`:
+  - the `initialize` result (capability, `instructions`);
+  - the exact bytes of `notifications/claude/channel`;
+  - a client asking for `2026-07-28` never gets it;
+  - the retry rule;
+  - exit codes 0, 1, and 2.
+
+**Exit:** `make all` green.
+
+## M4 — `cmd` wiring and integration tests
+
+- [ ] `main`: the subcommands `serve`, `channel`, and `version`, with the
+      flags and environment variables from operations.md; exit codes 0, 1,
+      and 2; `slog` to stderr (JSON or text); `version` and `commit` set
+      through `-ldflags`. `version` prints the version, commit, and Go
+      version.
+- [ ] `serve` startup:
+  - check that `--listen` is a loopback address;
+  - bind TCP first (exit 1 if the port is taken);
+  - bind the socket;
+  - log `router started` with the actual `listen` address (F-3).
+- [ ] `serve` shutdown: `http.Server.Shutdown` with a 5 s limit, close the
+      listener and the links, remove the socket file, exit 0.
+- [ ] `test/integration` (build tag `integration`):
+  - a `TestMain` that builds the binary once into a short temporary directory;
+  - helpers that start `serve` with `--listen 127.0.0.1:0` and a short socket
+    path;
+  - a fake MCP client speaking raw JSON-RPC over the shim's stdin and stdout.
+- [ ] The four scenarios in quality.md: the main path, disconnect, router
+      starting late (plus the variant where it never starts), and duplicate
+      ID. The main path runs both processes at `--log-level debug` and checks
+      that a unique marker in the content never appears in either process's
+      stderr.
+
+**Exit:** `make ci` green: lint, race, coverage ≥ 80 %, integration tests,
+govulncheck, build.
+
+## M5 — Manual end-to-end check and `v0.1.0`
+
+- [ ] `make build`, then the manual smoke test in quality.md against Claude
+      Code 2.1.287. Use `--name smoke_<uuid>` and a prompt after `--`, as in
+      E1b.
+- [ ] Record the results in `spec/README.md`, and fix the spec wherever
+      reality differs.
+- [ ] Update the README status line: code present, MVP.
+- [ ] The user tags `v0.1.0`.
+
+**Exit:** the smoke test passed and its results are recorded.
+
+## M6 — E1b coordinator (in `review42_experiments`)
+
+This milestone lives in the other repo and follows its `TODO.md` (E1b steps 0
+to 4). It's listed here so the router work is seen through to its first
+consumer.
+
+- [ ] Preflight: `GET /healthz` succeeds and the router binary exists.
+- [ ] A per-run `implementer_<uuid>` name, `runs/<run-id>/mcp_config.json`,
+      and launching session 1 with the development-channels flag and the
+      prompt after `--`.
+- [ ] Poll `claude agents --json`: trigger on the first `busy` → `idle`, treat
+      `waiting` as not idle, apply a timeout, and write `timeline.log`.
+- [ ] Check the channel's status (200), POST prompt 2, then poll
+      `getNotificationById` until `written` or `failed`. No resend.
+- [ ] `wait_for_identity`, then launch session 2 and record the results as
+      `TODO.md` lists.
+- [ ] Keep the coordinator Python 3.9-compatible, since the `.venv` is 3.9.6:
+      no `match`, no `X | Y` type unions.
+
+**Exit:** E1b executed, with its results recorded in
+`review42_experiments/TODO.md`.

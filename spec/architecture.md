@@ -47,6 +47,8 @@ router: X is free → registry[X] = connection   ◀── ok ──
         X is taken → ◀── error{code:"channel_id_in_use"} ── and close   (the shim applies D-7)
 ```
 
+**`ok` is always the first frame on a connection.** Registration holds the connection's write lock from inserting X into the registry until `ok` is written. A notify handler that finds X must take the same lock, so a POST arriving during registration waits until `ok` is on the wire. If writing `ok` fails, X is removed and the connection closed.
+
 ### Notify (the E1b path)
 
 ```
@@ -108,6 +110,7 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 
 - **Registry:** a map behind a `sync.RWMutex`. It's held only for lookups and updates, never during I/O.
 - **Notification records:** a map plus an insertion-order list behind one mutex. Each record has a stop-able `time.AfterFunc` timer, stopped when the record reaches a terminal state.
+- **Lock order:** the connection's write lock first, then the registry lock, never the reverse. Registration takes the registry lock briefly while holding the connection lock. Notify handlers look the channel up, release the registry lock, and only then take the connection lock.
 - **Link connection:** writes are serialized by a per-connection mutex, so frames never interleave and sequential notifications keep their order. One reader goroutine per connection decodes frames and applies `ack`s. When the connection closes, that goroutine is the single cleanup path: it removes the channel, only if the registry still points at this connection, and fails that channel's pending records.
 - **Shim:** the MCP SDK runs its own loop over stdio. The link client runs in one goroutine and writes notifications through the SDK connection (`Connection.Write` is documented as safe for concurrent calls).
 - **Shutdown:** every goroutine ends when the root `context.Context` is cancelled or its connection closes.
