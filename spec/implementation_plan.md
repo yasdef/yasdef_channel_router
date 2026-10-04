@@ -56,6 +56,102 @@ Goal: prove the shim's Claude Code side end to end and answer the open
 questions. The spike code is **kept**: its MCP part becomes the start of
 `internal/shim` and is cleaned up in M3.
 
+### Notes for the session that runs M0
+
+M0 starts in a fresh session. Read these first.
+
+**Context**
+- Read `AGENTS.md`, `spec/README.md` (decisions D-4, D-7, D-10; questions
+  Q-1 to Q-3), and `spec/channel-shim.md` §1 before writing code.
+- State when these notes were written: commit `e67dff9` on `main`. Tooling is
+  in place; there is no Go code yet. There is no remote; the work is local
+  (D-10).
+
+**Git**
+- Work on a branch, for example `m0-spike`. Never merge into `main`: only the
+  user merges (AGENTS.md).
+- The user commits, so propose commit points rather than committing
+  unasked.
+
+**Toolchain**
+- Inside the repo, `go` switches to go1.26.8 by itself; the machine's default
+  Go is 1.23.3.
+- `bin/` is ignored by git. If `bin/tools/golangci-lint` is missing, run
+  `make tools` (about 30 s).
+- For M0, build the binary with
+  `go build -o bin/yasdef-channel-router ./cmd/yasdef-channel-router`.
+  `make build` works too, once `cmd/` exists.
+
+**Division of labour**
+The agent can't operate an interactive Claude Code window.
+- The agent writes and builds the spike, prepares the scratch directory and
+  the exact commands, and afterwards reads the traffic logs.
+- The user runs each `claude` command in a separate terminal and reports what
+  they saw.
+- At the start, ask the user to run `claude --version`. The spec targets
+  2.1.287; if the version differs, record the actual one with the results.
+
+**Scratch directory:** `/tmp/yasdef-spike`, outside the repo. Nothing in it is
+committed. One MCP config and one traffic log per experiment
+(`mcp-e1.json`, `traffic-e1.log`, …). The first launch there shows Claude
+Code's workspace-trust dialog; accept it.
+
+**MCP config template** (absolute paths; the `YASDEF_SPIKE_*` variables drive
+the spike trigger and traffic log):
+```json
+{"mcpServers": {"yasdef_channel": {
+  "command": "/path/to/yasdef_channel_router/bin/yasdef-channel-router",
+  "args": ["channel"],
+  "env": {"YASDEF_CHANNEL_ID": "spike_e1",
+          "YASDEF_SPIKE_DELAY": "15s",
+          "YASDEF_SPIKE_CONTENT": "Reply with the single word pong.",
+          "YASDEF_SPIKE_LOG": "/tmp/yasdef-spike/traffic-e1.log"}}}}
+```
+
+**Launch command template** (E-1, E-2). For E-3, drop the
+`--dangerously-load-development-channels` flag:
+```sh
+cd /tmp/yasdef-spike
+claude --name spike_e1 --mcp-config /tmp/yasdef-spike/mcp-e1.json \
+  --dangerously-load-development-channels server:yasdef_channel -- "Say hi"
+```
+
+**What the user reports for each experiment:**
+1. The startup notice, including any warning lines under it.
+2. Which dialogs appeared: the full-screen development-channels warning
+   (choose **I am using this for local development**), and any MCP consent
+   dialog.
+3. Whether "Say hi" was submitted.
+4. Whether a `← yasdef_channel: …` line appeared after the delay, and whether
+   Claude answered "pong" without being prompted.
+5. What `/mcp` shows for `yasdef_channel`.
+
+**Experiment-specific setup**
+- E-5: use `YASDEF_SPIKE_CONTENT_FILE` with a 60 KiB file generated in the
+  scratch directory.
+- E-6: set `YASDEF_SPIKE_DELAY` to about `5s` and give a first prompt that
+  keeps Claude busy longer, for example a web search.
+
+**If something fails:** check `/mcp`, then rerun with `claude --debug …` and
+read `~/.claude/debug/<session-id>.txt`. If the server doesn't load from
+`--mcp-config`, use a project `.mcp.json` in the scratch directory (the
+fallback task below).
+
+**Allowed shortcuts in M0**
+- No unit tests yet; they start in M3. But `make all` must be green, because
+  the code is kept.
+- Mark spike-only code (the trigger and the traffic log) with a `// spike:`
+  comment so M3 can remove it cleanly.
+
+**Recording results**
+- Add a "Results (M0)" note under the open-questions table in
+  `spec/README.md`. Give each answer with its date and Claude Code version,
+  and record the protocol version proposed and the one negotiated (E-4).
+- Tick the tasks below as they're done.
+- Stop and consult the user if E-2 or E-4 contradict D-4.
+
+### Tasks
+
 - [ ] Add `github.com/modelcontextprotocol/go-sdk` v1.8.0 (D-4, F-1).
 - [ ] `cmd/yasdef-channel-router/main.go`: minimal dispatch with only the
       `channel` subcommand. `serve` and `version` come in M4.
@@ -69,7 +165,8 @@ questions. The spike code is **kept**: its MCP part becomes the start of
       params `{"content": …}`.
 - [ ] Temporary spike trigger, removed in M3: after `notifications/initialized`,
       wait `YASDEF_SPIKE_DELAY` (for example `15s`), then emit
-      `YASDEF_SPIKE_CONTENT`.
+      `YASDEF_SPIKE_CONTENT`, or the contents of the file named by
+      `YASDEF_SPIKE_CONTENT_FILE` (for E-5's large content).
 - [ ] Traffic log for the spike: wrap the transport in `mcp.LoggingTransport`
       and write to the file named by `YASDEF_SPIKE_LOG`. It records the
       `initialize` request (protocol version, client info) and everything else
@@ -77,9 +174,8 @@ questions. The spike code is **kept**: its MCP part becomes the start of
       never logged" (operations.md):** the log records full messages, so it
       lives in the scratch directory outside the repo, is used only with
       made-up prompts, and is removed in M3.
-- [ ] Run the experiments in a scratch directory outside the repo (for
-      example `/tmp/yasdef-spike`) with Claude Code 2.1.287, using a
-      per-session MCP config. Record each result:
+- [ ] Run the experiments in `/tmp/yasdef-spike` with the user, as described
+      in the notes above (templates, what to report). Record each result:
   - [ ] **E-1 (Q-1):** launch with
         `claude --name spike_<n> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel -- "Say hi"`.
         Does the startup notice name `server:yasdef_channel`? Does a consent
@@ -183,8 +279,9 @@ more.
 
 ## M3 — `internal/shim` (grown from the spike)
 
-- [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables, and
-      `mcp.LoggingTransport` completely. That transport logs whole messages,
+- [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
+      `YASDEF_SPIKE_CONTENT_FILE`), and `mcp.LoggingTransport` completely. Search for
+      `// spike:` markers. That transport logs whole messages,
       including notification content, which would also land in Claude Code's
       debug log, because Claude Code stores an MCP server's stderr there.
       Debug logging comes from our own code and may record JSON-RPC method
