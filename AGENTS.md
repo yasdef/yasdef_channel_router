@@ -167,3 +167,4 @@ separate responsibility.
 - Prefer simple, approval-friendly shell commands: plain `git` invocations
   rather than compound wrappers with `&&`, pipes, or `sh -c`, so saved command
   approvals stay reusable.
+- never merge anything to main or master branch, only user (human operator) can do it, it's non-negotiable contract
