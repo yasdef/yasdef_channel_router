@@ -2,7 +2,6 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 .SHELLFLAGS := -eu -o pipefail -c
 
-MODULE      := github.com/yasdef/yasdef_channel_router
 BINARY      := yasdef-channel-router
 CMD_PKG     := ./cmd/$(BINARY)
 BIN_DIR     := bin
@@ -11,7 +10,7 @@ CACHE_DIR   := .cache
 COVERAGE    := coverage.out
 VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT      ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo none)
-LDFLAGS     := -s -w -X $(MODULE)/internal/version.Version=$(VERSION) -X $(MODULE)/internal/version.Commit=$(COMMIT)
+LDFLAGS     := -s -w -X main.version=$(VERSION) -X main.commit=$(COMMIT)
 
 # Quality thresholds. Raise deliberately, never lower silently.
 COVERAGE_MIN ?= 80

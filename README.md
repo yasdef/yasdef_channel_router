@@ -1,13 +1,13 @@
 # yasdef_channel_router
 
-A local router that pushes prompts and events into **running Claude Code sessions** through
-[Claude Code Channels](https://code.claude.com/docs/en/channels). Programs address each session by a channel ID and can query the channel's and session's status.
+A local router that pushes prompts into **running Claude Code sessions** through
+[Claude Code Channels](https://code.claude.com/docs/en/channels). Programs address each session by a channel ID, send it content, and check whether the content was delivered.
 
 ```
 coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (channel) ──stdio MCP──▶ Claude Code session
 ```
 
-**Status:** specification stage. There's no code yet; the tooling (module, linters, test gates) is in place.
+**Status:** specification stage (spec v0.2, a deliberately minimal MVP). There's no code yet; the tooling (module, linters, test gates) is in place.
 
 ## Specification
 
@@ -40,12 +40,13 @@ make help         # every target
 
 ```sh
 make build
-bin/yasdef-channel-router serve      # keep running in its own terminal
+bin/yasdef-channel-router serve      # start before the Claude sessions; keep it running
 curl -s http://127.0.0.1:8790/healthz
 ```
 
 Each Claude Code session gets the shim through a per-session MCP config and
 `--dangerously-load-development-channels server:yasdef_channel`. See [spec/channel-shim.md](spec/channel-shim.md).
+The API has no token: it listens on loopback only and guards against web pages (spec decision D-2).
 
 ## Consumers
 

@@ -27,7 +27,7 @@ linters:
     - errchkjson # JSON encode errors are not silently dropped
     - errname
     - errorlint # %w, errors.Is/As
-    - exhaustive # switches over enum-like types (channel and notification states)
+    - exhaustive # switches over enum-like types (notification states, frame types)
     - forbidigo # stdout discipline, see settings
     - gocheckcompilerdirectives
     - gochecknoglobals
@@ -71,7 +71,7 @@ linters:
         - pattern: ^fmt\.Print.*$
           msg: stdout is the MCP transport in channel mode; log with log/slog to stderr
         - pattern: ^os\.Stdout$
-          msg: only internal/mcpchannel (MCP transport) and cmd/ (version output) may touch os.Stdout
+          msg: only cmd/ (version output) may touch os.Stdout; in channel mode the MCP SDK owns it
         - pattern: ^(log\.(Print|Fatal|Panic).*|print|println)$
           msg: use the structured logger (log/slog)
     gocritic:
@@ -84,7 +84,7 @@ linters:
         - rangeValCopy
     gosec:
       excludes:
-        - G304 # file paths (token, instructions) come from operator configuration
+        - G304 # file paths (socket) come from operator configuration
     govet:
       enable-all: true
       disable:
@@ -141,12 +141,12 @@ linters:
           - gocritic
           - gosec
           - unparam
-      # Build metadata (version, commit) is legitimately package-level.
-      - path: (cmd/.*\.go|internal/version/.*\.go)
+      # Build metadata (version, commit) set through -ldflags is legitimately package-level.
+      - path: cmd/.*\.go
         linters:
           - gochecknoglobals
-      # The MCP transport owns stdout; cmd/ prints `version` output.
-      - path: (internal/mcpchannel/.*\.go|cmd/.*\.go)
+      # cmd/ prints the `version` output.
+      - path: cmd/.*\.go
         text: os\.Stdout
         linters:
           - forbidigo
