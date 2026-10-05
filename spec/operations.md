@@ -72,7 +72,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 2. **Start the router** in its own terminal: `bin/yasdef-channel-router serve --log-format text`. Leave it running.
 3. **Check it's alive:** `curl -s http://127.0.0.1:8790/healthz` should return `{"status":"ok",…}`. The coordinator should do the same check and stop if it fails.
 4. **After launching the session:** the channel appears in `GET /v1/channels`, and the router logs `channel registered`. If it doesn't appear within a few seconds, check `/mcp` in the session and the router log.
-5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. "blocked by org policy" means channels are disabled for the account.
+5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, was seen next to a server that had loaded (M0), so it isn't a failure on its own.
 
 ## Troubleshooting
 
@@ -80,5 +80,6 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 |---|---|---|
 | `serve` exits with "address already in use" | Another router is running | `lsof -i :8790` |
 | Channel never appears; `/mcp` shows the server as failed | The router wasn't running and the shim gave up after its retry, or the channel ID is invalid or already in use | Router log (`channel rejected`); restart the router, then the session |
-| Notification `written`, but Claude does nothing | The server isn't registered as a channel: the development-channels flag is missing, or `server:` names something else | The startup notice in the session window (Q-2) |
+| Notification `written`, but Claude does nothing | The server isn't registered as a channel: the development-channels flag is missing, or `server:` names something else. Claude Code drops the event silently, and `/mcp` still shows the server as connected (M0, Q-2) | The startup notice in the session window |
+| The session shows "Channel messages from "yasdef_channel" are unavailable: this connection's protocol version has no channel delivery path" | The shim negotiated MCP `2026-07-28`, which the D-4 restriction should prevent | The shim's `SupportedProtocolVersions` setting and its unit test (D-4); `claude --debug …` |
 | Notification `failed: timeout` | The shim is alive but not answering | `claude --debug …`, then `~/.claude/debug/<session-id>.txt` |

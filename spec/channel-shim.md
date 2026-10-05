@@ -33,7 +33,7 @@ claude --model Sonnet --name implementer_<uuid> \
 - **Channel ID.** Must match `^[A-Za-z0-9_-]{1,128}$`. Recommended: the same value as `--name`.
 - **Flags that take several values.** `--mcp-config` and `--dangerously-load-development-channels` both accept several values, so the prompt goes after `--`.
 - **Manual confirmation.** Every launch shows a full-screen warning; choose **I am using this for local development**. Claude Code then shows: `Channels (experimental) messages from server:yasdef_channel inject directly in this session`.
-- **Open point (Q-1):** whether `server:` finds a server from `--mcp-config`, and whether a consent dialog appears. The fallback is a temporary project `.mcp.json` that is deleted once the session has started.
+- **Q-1, answered in M0 (Claude Code 2.1.289):** `server:` finds a server from `--mcp-config`, and no MCP consent dialog appears beyond the development-channels warning. The startup notice is often collapsed behind "1 more notice hidden". See "Results (M0)" in README.md.
 
 ### 1.2 MCP server identity and capabilities
 
@@ -42,7 +42,7 @@ claude --model Sonnet --name implementer_<uuid> \
 | Transport | stdio. **stdout carries only MCP JSON-RPC**, written by the SDK. All logs go to stderr, which Claude Code keeps in its debug log. |
 | `serverInfo` | `{"name": "yasdef_channel", "version": "<build version>"}` |
 | Capabilities | `{"experimental": {"claude/channel": {}}}` only: no tools, resources, prompts, or permission relay. Permission prompts stay in the terminal. |
-| Protocol version | Negotiated by the official Go SDK v1.8.0, with `ServerOptions.SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (D-4). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision, and the SDK supports it unless excluded. A client asking for an excluded version gets the newest allowed one, or an `unsupported protocol version` error. A unit test pins this. |
+| Protocol version | Negotiated by the official Go SDK v1.8.0, with `ServerOptions.SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (D-4). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision, and the SDK supports it unless excluded. A client asking for an excluded version gets the newest allowed one, or an `unsupported protocol version` error. A unit test pins this. Observed in M0 (Claude Code 2.1.289): Claude Code first sends a `server/discover` probe for `2026-07-28`, gets `-32022 unsupported protocol version`, then falls back to `initialize` with `2025-11-25`, which is negotiated. With `2026-07-28` allowed, Claude Code reports "no channel delivery path" and drops every event, while `/mcp` still shows the server as connected. |
 | `instructions` | Built-in text; see 1.3 |
 
 ### 1.3 `instructions`
