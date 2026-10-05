@@ -133,6 +133,9 @@ claude --name spike_e1 --mcp-config /tmp/yasdef-spike/mcp-e1.json \
 - E-6: set `YASDEF_SPIKE_DELAY` to about `20s` and give a first prompt that
   keeps Claude busy longer without tools, for example a long essay (a tool
   call may stop for permission, which leaves the session waiting, not busy).
+- E-7: write `-p` output to a file in the scratch directory
+  (`out-e7a.jsonl`, `out-e7b.jsonl`) so it can be read afterwards. E-7b feeds
+  stdin from a pipe, so no terminal is attached, as with a real harness.
 
 **If something fails:** check `/mcp`, then rerun with `claude --debug …` and
 read `~/.claude/debug/<session-id>.txt`. If the server doesn't load from
@@ -203,6 +206,20 @@ fallback task below).
         Is the event delivered on the next turn? Run with a 20 s delay, not
         5 s, because the timer can start while the development-channels
         warning is still open.
+  - [x] **E-7 (optional, added during M0): headless `-p` mode.** Can an
+        external harness push into a session that runs with `claude -p`?
+        The spike binary is used unchanged.
+    - [x] **E-7a:** `claude -p … --dangerously-load-development-channels
+          server:yasdef_channel` from a terminal, `--output-format
+          stream-json --verbose`, a long first prompt, and a 5 s delay. What
+          does the development-channels confirmation do in `-p` mode? Is the
+          event, written during the turn, processed before the process exits,
+          or lost?
+    - [x] **E-7b:** `claude -p --input-format stream-json --output-format
+          stream-json --verbose`, with stdin held open by the caller rather
+          than a terminal, the first prompt "Say hi", and a 20 s delay. Does
+          the channel load without a terminal, and does an idle headless
+          session start a turn on the event?
   - [ ] Fallback, only if E-1 fails to load the server: a project `.mcp.json`
         in the scratch directory. Not needed: E-1 loaded the server.
 - [x] Record the answers in `spec/README.md`: Q-1 to Q-3, plus the protocol

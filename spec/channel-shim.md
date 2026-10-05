@@ -31,6 +31,7 @@ claude --model Sonnet --name implementer_<uuid> \
 
 - **Server name.** `yasdef_channel` is the MCP server key. Claude Code uses it in `server:<name>` and as `source` in the `<channel>` tag. It's fixed; the channel ID differs per session.
 - **Channel ID.** Must match `^[A-Za-z0-9_-]{1,128}$`. Recommended: the same value as `--name`.
+- **Interactive sessions only.** In headless `-p` mode, with or without `--input-format stream-json`, Claude Code doesn't register a server loaded with `--dangerously-load-development-channels` as a channel and drops its events silently (M0, E-7).
 - **Flags that take several values.** `--mcp-config` and `--dangerously-load-development-channels` both accept several values, so the prompt goes after `--`.
 - **Manual confirmation.** Every launch shows a full-screen warning; choose **I am using this for local development**. Claude Code then shows: `Channels (experimental) messages from server:yasdef_channel inject directly in this session`.
 - **Q-1, answered in M0 (Claude Code 2.1.289):** `server:` finds a server from `--mcp-config`, and no MCP consent dialog appears beyond the development-channels warning. The startup notice is often collapsed behind "1 more notice hidden". See "Results (M0)" in README.md.
