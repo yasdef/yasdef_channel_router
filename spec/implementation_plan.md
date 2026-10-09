@@ -39,7 +39,8 @@ M2 and M3 can be done in either order.
   negotiates; v1.6.0 has no such option, and its latest version is a draft
   (`2026-06-30`). **Decision (spec D-4):** v1.8.0, with
   `SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`,
-  and `2024-11-05`.
+  and `2024-11-05`. **Confirmed in M0** on Claude Code 2.1.289 (E-4, E-4b;
+  see "Results (M0)" in README.md).
 - **F-2 — Unix socket paths on macOS** are limited to about 104 bytes.
   `t.TempDir()` paths under `/var/folders/…` often exceed that, and binding
   then fails. Tests that create sockets use a short directory from
@@ -129,8 +130,12 @@ claude --name spike_e1 --mcp-config /tmp/yasdef-spike/mcp-e1.json \
 **Experiment-specific setup**
 - E-5: use `YASDEF_SPIKE_CONTENT_FILE` with a 60 KiB file generated in the
   scratch directory.
-- E-6: set `YASDEF_SPIKE_DELAY` to about `5s` and give a first prompt that
-  keeps Claude busy longer, for example a web search.
+- E-6: set `YASDEF_SPIKE_DELAY` to about `20s` and give a first prompt that
+  keeps Claude busy longer without tools, for example a long essay (a tool
+  call may stop for permission, which leaves the session waiting, not busy).
+- E-7: write `-p` output to a file in the scratch directory
+  (`out-e7a.jsonl`, `out-e7b.jsonl`) so it can be read afterwards. E-7b feeds
+  stdin from a pipe, so no terminal is attached, as with a real harness.
 
 **If something fails:** check `/mcp`, then rerun with `claude --debug …` and
 read `~/.claude/debug/<session-id>.txt`. If the server doesn't load from
@@ -152,49 +157,72 @@ fallback task below).
 
 ### Tasks
 
-- [ ] Add `github.com/modelcontextprotocol/go-sdk` v1.8.0 (D-4, F-1).
-- [ ] `cmd/yasdef-channel-router/main.go`: minimal dispatch with only the
+- [x] Add `github.com/modelcontextprotocol/go-sdk` v1.8.0 (D-4, F-1).
+- [x] `cmd/yasdef-channel-router/main.go`: minimal dispatch with only the
       `channel` subcommand. `serve` and `version` come in M4.
-- [ ] `internal/shim`: an MCP server over stdio with `serverInfo.name`
+- [x] `internal/shim`: an MCP server over stdio with `serverInfo.name`
       `yasdef_channel`, the capability `experimental["claude/channel"]`, the
       `instructions` text from channel-shim.md §1.3, and
       `SupportedProtocolVersions` as in F-1.
-- [ ] Transport wrapper around `StdioTransport` that keeps the
+- [x] Transport wrapper around `StdioTransport` that keeps the
       `mcp.Connection`, plus `emit(ctx, content)`. `emit` writes a
       `jsonrpc.Request` with no ID: method `notifications/claude/channel`,
       params `{"content": …}`.
-- [ ] Temporary spike trigger, removed in M3: after `notifications/initialized`,
+- [x] Temporary spike trigger, removed in M3: after `notifications/initialized`,
       wait `YASDEF_SPIKE_DELAY` (for example `15s`), then emit
       `YASDEF_SPIKE_CONTENT`, or the contents of the file named by
       `YASDEF_SPIKE_CONTENT_FILE` (for E-5's large content).
-- [ ] Traffic log for the spike: wrap the transport in `mcp.LoggingTransport`
+- [x] Traffic log for the spike: wrap the transport in `mcp.LoggingTransport`
       and write to the file named by `YASDEF_SPIKE_LOG`. It records the
       `initialize` request (protocol version, client info) and everything else
       Claude Code sends. **This is the only allowed exception to "content is
       never logged" (operations.md):** the log records full messages, so it
       lives in the scratch directory outside the repo, is used only with
       made-up prompts, and is removed in M3.
-- [ ] Run the experiments in `/tmp/yasdef-spike` with the user, as described
+- [x] Run the experiments in `/tmp/yasdef-spike` with the user, as described
       in the notes above (templates, what to report). Record each result:
-  - [ ] **E-1 (Q-1):** launch with
+  - [x] **E-1 (Q-1):** launch with
         `claude --name spike_<n> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel -- "Say hi"`.
         Does the startup notice name `server:yasdef_channel`? Does a consent
         dialog appear? Is the prompt after `--` submitted?
-  - [ ] **E-2 (D-4):** with the session idle, the timer fires. Does
+  - [x] **E-2 (D-4):** with the session idle, the timer fires. Does
         `← yasdef_channel: …` appear, and does the session start a turn by
         itself?
-  - [ ] **E-3 (Q-2):** launch without the development-channels flag, so it's a
+  - [x] **E-3 (Q-2):** launch without the development-channels flag, so it's a
         plain MCP server. Is the event dropped? Does anything in the traffic
         log differ from E-1?
-  - [ ] **E-4:** which protocol version Claude Code proposes in `initialize`,
+  - [x] **E-4:** which protocol version Claude Code proposes in `initialize`,
         and which one gets negotiated (from the traffic log).
-  - [ ] **E-5 (Q-3, optional):** about 60 KiB of content. Does it arrive
+  - [x] **E-4b (D-4, added during M0):** the same launch as E-1, with
+        `YASDEF_SPIKE_ALL_VERSIONS=1`, which lifts the
+        `SupportedProtocolVersions` restriction. Which version gets
+        negotiated, and is the event dropped? This tests F-1 on the Claude
+        Code version in use, rather than taking it on trust. `2026-07-28`
+        has no `initialize`/`initialized` handshake, so in this mode the
+        trigger's delay starts at process start.
+  - [x] **E-5 (Q-3, optional):** about 60 KiB of content. Does it arrive
         intact?
-  - [ ] **E-6 (optional):** make the timer fire while the session is busy.
-        Is the event delivered on the next turn?
+  - [x] **E-6 (optional):** make the timer fire while the session is busy.
+        Is the event delivered on the next turn? Run with a 20 s delay, not
+        5 s, because the timer can start while the development-channels
+        warning is still open.
+  - [x] **E-7 (optional, added during M0): headless `-p` mode.** Can an
+        external harness push into a session that runs with `claude -p`?
+        The spike binary is used unchanged.
+    - [x] **E-7a:** `claude -p … --dangerously-load-development-channels
+          server:yasdef_channel` from a terminal, `--output-format
+          stream-json --verbose`, a long first prompt, and a 5 s delay. What
+          does the development-channels confirmation do in `-p` mode? Is the
+          event, written during the turn, processed before the process exits,
+          or lost?
+    - [x] **E-7b:** `claude -p --input-format stream-json --output-format
+          stream-json --verbose`, with stdin held open by the caller rather
+          than a terminal, the first prompt "Say hi", and a 20 s delay. Does
+          the channel load without a terminal, and does an idle headless
+          session start a turn on the event?
   - [ ] Fallback, only if E-1 fails to load the server: a project `.mcp.json`
-        in the scratch directory.
-- [ ] Record the answers in `spec/README.md`: Q-1 to Q-3, plus the protocol
+        in the scratch directory. Not needed: E-1 loaded the server.
+- [x] Record the answers in `spec/README.md`: Q-1 to Q-3, plus the protocol
       version Claude Code proposes and the one negotiated (E-4). Update the
       launch recipe in channel-shim.md if E-1 required changes. If E-4 shows
       the restricted versions don't work with Claude Code, stop and revisit
@@ -280,7 +308,7 @@ more.
 ## M3 — `internal/shim` (grown from the spike)
 
 - [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
-      `YASDEF_SPIKE_CONTENT_FILE`), and `mcp.LoggingTransport` completely. Search for
+      `YASDEF_SPIKE_CONTENT_FILE` and `YASDEF_SPIKE_ALL_VERSIONS`), and `mcp.LoggingTransport` completely. Search for
       `// spike:` markers. That transport logs whole messages,
       including notification content, which would also land in Claude Code's
       debug log, because Claude Code stores an MCP server's stderr there.
@@ -306,6 +334,8 @@ more.
   - the `initialize` result (capability, `instructions`);
   - the exact bytes of `notifications/claude/channel`;
   - a client asking for `2026-07-28` never gets it;
+  - a `logging/setLevel` carrying a marker never puts the marker in the
+    logs (SDK lines below `warn` are dropped);
   - the retry rule;
   - exit codes 0, 1, and 2.
 
@@ -345,7 +375,9 @@ govulncheck, build.
       Code 2.1.287. Use `--name smoke_<uuid>` and a prompt after `--`, as in
       E1b.
 - [ ] Record the results in `spec/README.md`, and fix the spec wherever
-      reality differs.
+      reality differs. Include the startup notice's lines: whether
+      `no MCP server configured with that name` shows up in a normal run
+      decides what preflight step 5 in operations.md tells operators.
 - [ ] Update the README status line: code present, MVP.
 - [ ] The user tags `v0.1.0`.
 

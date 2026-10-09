@@ -111,7 +111,7 @@ States:
 - `sent`: waiting for the shim's `ack`.
 - `written`: the shim wrote the event to Claude Code. This is the strongest guarantee available, because Claude Code doesn't acknowledge events.
 - `failed`, with `failureReason`:
-  - `shim_error`: the shim couldn't write the event.
+  - `shim_error`: the shim couldn't write the event. If Claude Code had already closed the pipe, the shim exits instead, and the reason is `channel_lost`.
   - `channel_lost`: the link closed before the `ack`.
   - `timeout`: no `ack` within 5 s.
 

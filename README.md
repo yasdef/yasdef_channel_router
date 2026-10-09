@@ -7,7 +7,7 @@ A local router that pushes prompts into **running Claude Code sessions** through
 coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (channel) ──stdio MCP──▶ Claude Code session
 ```
 
-**Status:** specification stage (spec v0.2, a deliberately minimal MVP). There's no code yet; the tooling (module, linters, test gates) is in place.
+**Status:** specification stage (spec v0.2, a deliberately minimal MVP). The only code so far is the M0 spike of the shim (`channel`); the router isn't built yet. The tooling (module, linters, test gates) is in place.
 
 ## Specification
 

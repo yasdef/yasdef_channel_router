@@ -1,6 +1,6 @@
 # yasdef_channel_router — specification
 
-- **Status:** draft v0.2, 2026-10-04. Specification only, no code yet. v0.2 simplifies v0.1 for the MVP (see "Changes from v0.1" at the end).
+- **Status:** draft v0.2, 2026-10-04. Specification, plus the M0 spike of the shim (results below, 2026-10-05). v0.2 simplifies v0.1 for the MVP (see "Changes from v0.1" at the end).
 - **Target:** a small but solid MVP: minimal scope, complete error handling, tests, and linting.
 - **First consumer:** experiment E1b in the `review42_experiments` repository. There, a coordinator pushes a prompt into a running interactive Claude Code session.
 
@@ -30,7 +30,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 
 ### Background: what a Claude Code channel is
 
-- A running Claude Code session has no address of its own. The only way to push something into it is through an MCP server that **Claude Code itself spawns** as a child process and talks to over stdin and stdout. The Channels reference requires the stdio transport.
+- Claude Code sessions can message each other, but a program outside Claude Code (an external harness or coordinator) can't push a prompt into a running session directly. A channel gives it a way in: an MCP server that **Claude Code itself spawns** as a child process and talks to over stdin and stdout. The Channels reference requires the stdio transport.
 - That server declares the capability `experimental["claude/channel"]`. It then writes `notifications/claude/channel` events, each carrying `content`, to its stdout.
 - Claude sees each event as `<channel source="<server name>">content</channel>`. An idle session starts a turn by itself. Events that arrive during a busy turn are delivered together on the next turn.
 - Claude Code sends **no acknowledgement**. It silently drops events from a server it didn't register as a channel.
@@ -129,6 +129,20 @@ Settle these in the first implementation spike and the manual smoke test (qualit
 | Q-1 | Does `--dangerously-load-development-channels server:yasdef_channel` resolve a server defined by `--mcp-config`, and does that show a consent dialog? | Launch recipe (channel-shim.md) |
 | Q-2 | Does Claude Code tell the server when it accepts it as a channel? Without that, `written` can't tell a registered channel apart from a plain MCP server whose events Claude Code drops. | Meaning of `written`; troubleshooting |
 | Q-3 | What is the largest `content` Claude Code accepts for one channel event? | The 64 KiB request limit |
+
+### Results (M0)
+
+Spike run on 2026-10-05 against **Claude Code 2.1.289** (the spec targets 2.1.287), with the shim on go-sdk v1.8.0. Launch as in channel-shim.md §1.1, with a per-session `--mcp-config` file.
+
+- **Q-1, answered: yes, and no consent dialog.** `--dangerously-load-development-channels server:yasdef_channel` resolves a server defined by `--mcp-config`. The only dialog is the full-screen development-channels warning, which lists `Channels: server:yasdef_channel`; there is no separate MCP consent dialog. The prompt after `--` is submitted. `/mcp` lists the server as `✔ yasdef_channel`. The fallback with a project `.mcp.json` isn't needed. The startup notice is often collapsed behind "1 more notice hidden". When it was visible (E-4b), it showed `Channels (experimental) messages from server:yasdef_channel inject directly in this session` followed by a second line, `server:yasdef_channel · no MCP server configured with that name`, although the name was right and the server had loaded. E-4b is the run with the D-4 restriction lifted, where delivery was broken; in the other runs the notice stayed collapsed. So the line has been seen once, in a broken run, and what it means isn't known. The M5 smoke test checks for it in a normal run.
+- **E-2 (D-4), confirmed twice.** An idle session shows `← yasdef_channel: <content>` and starts a turn by itself.
+- **Q-2, answered: no.** Without the development-channels flag (E-3), the MCP traffic is byte-for-byte the same as in E-1, our notification included; Claude Code drops the event silently, shows no notice, and `/mcp` still shows the server as connected. The server can't tell whether it was accepted as a channel, so `written` means only "written to Claude Code's stdin pipe". The startup notice is the only check, and it's the operator's (operations.md).
+- **E-4, protocol versions.** Claude Code 2.1.289 first sends a `server/discover` probe proposing `2026-07-28`. The shim answers `-32022 unsupported protocol version` with its four allowed versions, and Claude Code falls back to `initialize` proposing `2025-11-25`. **Negotiated: `2025-11-25`.**
+- **E-4b, D-4 confirmed with evidence.** With the restriction lifted, the discover probe negotiates `2026-07-28`, no `initialize` follows, and Claude Code shows `Channel messages from "yasdef_channel" are unavailable: this connection's protocol version has no channel delivery path`. `/mcp` still shows the server as connected, and the shim still writes the event to stdout. The restriction in D-4 is what keeps `written` from describing an event that is always dropped.
+- **Q-3, partly answered.** 60,158 bytes of content (1200 numbered lines and an end marker) arrived intact (E-5). The upper limit wasn't probed. The 64 KiB request body allows content up to about 65,500 bytes of plain ASCII, so the last ~5 KB the router accepts are untested; the 64 KiB limit stays as is.
+- **E-6, event during a busy turn: held, then delivered as its own turn.** The event was written 20 s after the handshake, about 45 s before a 67 s turn (a long essay, no tools) ended. Claude Code didn't interrupt or interleave the turn: `← yasdef_channel: …` appeared after it finished, and a new turn started by itself and answered. This matches D-6: the router forwards at once, and Claude Code delivers on the next turn.
+- **E-7, headless `-p` mode: the event is dropped.** Two runs, both with the development flag. In E-7a, `-p` was launched from a terminal with a long first prompt. In E-7b, `-p --input-format stream-json` ran with stdin held open by a pipe and no terminal. In both, no development-channels warning appeared, the init message listed `yasdef_channel` as `connected`, and the channel's `instructions` reached Claude. The event was written in both (E-7a during the turn, E-7b while idle), but Claude Code never queued it and started no turn for it; E-7a exited after its single turn (`num_turns: 1`). Interactive sessions queue an event the moment it arrives, even mid-turn (E-6), so this isn't timing: in `-p` mode, a server loaded with `--dangerously-load-development-channels` isn't registered as a channel. Whether an allowlisted `--channels` plugin works in `-p`, as the Channels docs suggest, wasn't tested, because our server isn't on the allowlist. **A session the router serves must be interactive.** For a `-p` session, the router would report `written` for an event that was dropped.
+- **A diagnostic found along the way.** Claude Code's session transcript (`~/.claude/projects/<cwd>/<session-id>.jsonl`) records an accepted channel event as a `queue-operation` entry with `"operation":"enqueue"` and content `<channel source="yasdef_channel">…`. In M0 that entry was present in all four sessions that delivered and absent in all four that dropped the event (E-3, E-4b, E-7a, E-7b). It's an internal, undocumented format, so it's only a troubleshooting aid: the router doesn't read it, and `written` keeps its meaning.
 
 ## Changes from v0.1
 

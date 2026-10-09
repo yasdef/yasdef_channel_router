@@ -31,9 +31,10 @@ claude --model Sonnet --name implementer_<uuid> \
 
 - **Server name.** `yasdef_channel` is the MCP server key. Claude Code uses it in `server:<name>` and as `source` in the `<channel>` tag. It's fixed; the channel ID differs per session.
 - **Channel ID.** Must match `^[A-Za-z0-9_-]{1,128}$`. Recommended: the same value as `--name`.
+- **Interactive sessions only.** In headless `-p` mode, with or without `--input-format stream-json`, Claude Code doesn't register a server loaded with `--dangerously-load-development-channels` as a channel and drops its events silently (M0, E-7).
 - **Flags that take several values.** `--mcp-config` and `--dangerously-load-development-channels` both accept several values, so the prompt goes after `--`.
 - **Manual confirmation.** Every launch shows a full-screen warning; choose **I am using this for local development**. Claude Code then shows: `Channels (experimental) messages from server:yasdef_channel inject directly in this session`.
-- **Open point (Q-1):** whether `server:` finds a server from `--mcp-config`, and whether a consent dialog appears. The fallback is a temporary project `.mcp.json` that is deleted once the session has started.
+- **Q-1, answered in M0 (Claude Code 2.1.289):** `server:` finds a server from `--mcp-config`, and no MCP consent dialog appears beyond the development-channels warning. The startup notice is often collapsed behind "1 more notice hidden". See "Results (M0)" in README.md.
 
 ### 1.2 MCP server identity and capabilities
 
@@ -42,7 +43,7 @@ claude --model Sonnet --name implementer_<uuid> \
 | Transport | stdio. **stdout carries only MCP JSON-RPC**, written by the SDK. All logs go to stderr, which Claude Code keeps in its debug log. |
 | `serverInfo` | `{"name": "yasdef_channel", "version": "<build version>"}` |
 | Capabilities | `{"experimental": {"claude/channel": {}}}` only: no tools, resources, prompts, or permission relay. Permission prompts stay in the terminal. |
-| Protocol version | Negotiated by the official Go SDK v1.8.0, with `ServerOptions.SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (D-4). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision, and the SDK supports it unless excluded. A client asking for an excluded version gets the newest allowed one, or an `unsupported protocol version` error. A unit test pins this. |
+| Protocol version | Negotiated by the official Go SDK v1.8.0, with `ServerOptions.SupportedProtocolVersions` set to `2025-11-25`, `2025-06-18`, `2025-03-26`, and `2024-11-05` (D-4). It must **never** negotiate `2026-07-28`: Claude Code doesn't register a channel server on that revision, and the SDK supports it unless excluded. A client asking for an excluded version gets the newest allowed one, or an `unsupported protocol version` error. A unit test pins this. Observed in M0 (Claude Code 2.1.289): Claude Code first sends a `server/discover` probe for `2026-07-28`, gets `-32022 unsupported protocol version`, then falls back to `initialize` with `2025-11-25`, which is negotiated. With `2026-07-28` allowed, Claude Code reports "no channel delivery path" and drops every event, while `/mcp` still shows the server as connected. |
 | `instructions` | Built-in text; see 1.3 |
 
 ### 1.3 `instructions`
@@ -68,6 +69,8 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 1. **Start.** Read the channel ID. If it's missing or invalid, log it and exit 2; Claude Code then shows the server as failed in `/mcp`.
 2. **Serve MCP on stdio.** Once Claude Code sends `notifications/initialized`, connect to the router (section 2).
 3. **Relay** `notify` frames until stdin closes or a signal arrives (SIGTERM or SIGINT). Then close the link and exit 0.
+
+   **Broken stdout.** If Claude Code has already closed the read end of the shim's stdout, the shim's next write there ends the process with SIGPIPE, and so does a log write once stderr is closed too. That's Go's default for stdout and stderr, and the shim keeps it: a closed stdout means Claude Code has stopped reading from the server, so there's nothing left to deliver to. The shim sends no `ack` and logs nothing; a shell reports exit status 141. The router sees the link close, and the notification becomes `failed: channel_lost` (architecture.md, Disconnect). `ack` with an `error` covers every other failed write.
 4. **Connection rule (D-7):** if the router can't be reached, sends an `error`, or the link drops, wait 5 s and try once more. If that attempt fails too, log it and exit 1; Claude Code shows the server as failed in `/mcp`. A successful retry resets the rule for the next incident. The retry reuses the same channel ID, which is free again by then: the router releases an ID as soon as its connection closes (architecture.md, Disconnect).
 
    Exponential backoff is a later candidate.
@@ -87,7 +90,7 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 | router → shim | `{"type":"error","code":"channel_id_in_use"\|"invalid_channel_id","message":"…"}` | Refused; the router closes the connection |
 | router → shim | `{"type":"notify","id":"5f3a…","content":"…"}` | For each notification |
 | shim → router | `{"type":"ack","id":"5f3a…"}` | The MCP notification was written |
-| shim → router | `{"type":"ack","id":"5f3a…","error":"write stdout: broken pipe"}` | Writing it failed |
+| shim → router | `{"type":"ack","id":"5f3a…","error":"…"}` | Writing it failed. A broken stdout ends the shim instead (§1.5) |
 
 ## 3. Testing the contract
 
