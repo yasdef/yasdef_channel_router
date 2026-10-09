@@ -157,7 +157,8 @@ separate responsibility.
   the same change. Record answers to the open questions (Q-1 to Q-3) in
   `spec/README.md`.
 - Comments explain the reason (often a spec decision or a Claude Code quirk),
-  not the mechanics.
+  not the mechanics. 
+- Comments must be short as possible and placed only in places where code can't talk for itself
 
 ## Change discipline
 
