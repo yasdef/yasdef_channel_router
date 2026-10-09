@@ -104,6 +104,7 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 
 - The first terminal state wins. A late `ack` after a timeout is logged at debug level and ignored.
 - `written` means the shim wrote the MCP notification to Claude Code's stdin pipe without error. That is the most the router can observe (see Q-2).
+- A broken stdout never produces `ack error`: the shim's write ends it with SIGPIPE, so the notification becomes `failed{channel_lost}` (channel-shim.md §1.5).
 - Records are kept in insertion order, and the oldest is dropped when there are more than 1000. Records outlive their channel, so a caller can still read `failed{channel_lost}` after a disconnect.
 
 ## Concurrency

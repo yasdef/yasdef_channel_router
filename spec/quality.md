@@ -46,6 +46,7 @@
     - the `initialize` result (capability and `instructions`);
     - the exact bytes of `notifications/claude/channel`;
     - the negotiated protocol version is never `2026-07-28`;
+    - SDK log lines below `warn` are dropped: a `logging/setLevel` carrying a marker never puts the marker in the logs;
     - the D-7 retry rule (one retry, then exit), with an injected dialer;
     - exit 2 on an invalid channel ID.
 
@@ -68,10 +69,10 @@ Each test builds the binary and runs `serve` with a temporary socket path and a 
 This can't be automated: it needs a signed-in Claude Code and confirming the development-channels warning.
 
 1. Start the router. Write a session MCP config with `YASDEF_CHANNEL_ID=smoke_<uuid>`.
-2. `claude --name smoke_<uuid> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel`, then confirm the warning.
+2. `claude --name smoke_<uuid> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel`, then confirm the warning. Expand the startup notice if it's collapsed ("1 more notice hidden") and note its lines, in particular whether `server:yasdef_channel · no MCP server configured with that name` appears; M0 saw it only in a broken run (E-4b).
 3. `GET /v1/channels/smoke_<uuid>/status` returns 200.
 4. POST `{"content":"Reply with the single word pong."}`, then poll the notification until `written`. The session shows `← yasdef_channel: …` and answers by itself.
-5. Record the answers to Q-1 and Q-2 in spec/README.md.
+5. Record the answers to Q-1 and Q-2, and the startup notice's lines, in spec/README.md.
 
 ## Coverage
 

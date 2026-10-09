@@ -69,6 +69,8 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 1. **Start.** Read the channel ID. If it's missing or invalid, log it and exit 2; Claude Code then shows the server as failed in `/mcp`.
 2. **Serve MCP on stdio.** Once Claude Code sends `notifications/initialized`, connect to the router (section 2).
 3. **Relay** `notify` frames until stdin closes or a signal arrives (SIGTERM or SIGINT). Then close the link and exit 0.
+
+   **Broken stdout.** If Claude Code has already closed the read end of the shim's stdout, the shim's next write there ends the process with SIGPIPE, and so does a log write once stderr is closed too. That's Go's default for stdout and stderr, and the shim keeps it: a closed stdout means Claude Code has stopped reading from the server, so there's nothing left to deliver to. The shim sends no `ack` and logs nothing; a shell reports exit status 141. The router sees the link close, and the notification becomes `failed: channel_lost` (architecture.md, Disconnect). `ack` with an `error` covers every other failed write.
 4. **Connection rule (D-7):** if the router can't be reached, sends an `error`, or the link drops, wait 5 s and try once more. If that attempt fails too, log it and exit 1; Claude Code shows the server as failed in `/mcp`. A successful retry resets the rule for the next incident. The retry reuses the same channel ID, which is free again by then: the router releases an ID as soon as its connection closes (architecture.md, Disconnect).
 
    Exponential backoff is a later candidate.
@@ -88,7 +90,7 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 | router → shim | `{"type":"error","code":"channel_id_in_use"\|"invalid_channel_id","message":"…"}` | Refused; the router closes the connection |
 | router → shim | `{"type":"notify","id":"5f3a…","content":"…"}` | For each notification |
 | shim → router | `{"type":"ack","id":"5f3a…"}` | The MCP notification was written |
-| shim → router | `{"type":"ack","id":"5f3a…","error":"write stdout: broken pipe"}` | Writing it failed |
+| shim → router | `{"type":"ack","id":"5f3a…","error":"…"}` | Writing it failed. A broken stdout ends the shim instead (§1.5) |
 
 ## 3. Testing the contract
 

@@ -5,9 +5,7 @@ package shim
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"sync"
@@ -46,8 +44,9 @@ type Config struct {
 	Spike SpikeConfig
 }
 
-// Run serves MCP over stdio until stdin closes or ctx is cancelled. Both are
-// a clean end and return nil.
+// Run serves MCP over stdio until stdin closes or the caller cancels ctx.
+// Both are a clean end and return nil. Any other end is an error, including
+// the session being stopped from inside the shim.
 func Run(ctx context.Context, cfg Config) error {
 	logger := cfg.Logger
 	if logger == nil {
@@ -83,24 +82,41 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	transport := &channelTransport{inner: inner}
 
-	ctx, cancel := context.WithCancel(ctx)
+	// ctx stays the caller's: sessionResult needs to tell the caller's
+	// cancellation apart from the session's.
+	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	// spike: the trigger goroutine ends after one emit or when ctx is cancelled,
-	// which happens right after the MCP session ends.
+	// spike: the trigger goroutine ends after one emit or when sessionCtx is
+	// cancelled, which happens right after the MCP session ends.
 	var wg sync.WaitGroup
 	if cfg.Spike.enabled() {
-		wg.Go(func() { runSpikeTrigger(ctx, cfg.Spike, initialized, transport, logger) })
+		wg.Go(func() { runSpikeTrigger(sessionCtx, cfg.Spike, initialized, transport, logger) })
 	}
 
-	err := server.Run(ctx, transport)
+	err := server.Run(sessionCtx, transport)
 	cancel()
 	wg.Wait()
 
-	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) {
-		return nil
+	return sessionResult(ctx, err)
+}
+
+// sessionResult decides from why the MCP session ended, not from the error's
+// value, whether Run ended cleanly. A context.Canceled also comes back when
+// the shim stops the session itself, and that must stay an error: giving up
+// on the router exits 1 (D-7). Likewise an io.EOF isn't clean on its own: the
+// SDK already reports stdin EOF as nil, so any other io.EOF (the router link
+// closing, for one) is a failure.
+func sessionResult(ctx context.Context, err error) error {
+	select {
+	case <-ctx.Done():
+		return nil // the caller stopped the shim (SIGINT or SIGTERM)
+	default:
 	}
-	return fmt.Errorf("serve mcp: %w", err)
+	if err != nil {
+		return fmt.Errorf("serve mcp: %w", err)
+	}
+	return nil // stdin closed
 }
 
 func newServer(version string, versions []string, logger *slog.Logger, onInitialized func()) *mcp.Server {
@@ -114,7 +130,7 @@ func newServer(version string, versions []string, logger *slog.Logger, onInitial
 				Experimental: map[string]any{channelCapability: map[string]any{}},
 			},
 			SupportedProtocolVersions: versions,
-			Logger:                    logger,
+			Logger:                    newSDKLogger(logger),
 			InitializedHandler: func(ctx context.Context, req *mcp.InitializedRequest) {
 				logInitialized(ctx, logger, req.Session.InitializeParams())
 				onInitialized()

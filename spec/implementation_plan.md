@@ -334,6 +334,8 @@ more.
   - the `initialize` result (capability, `instructions`);
   - the exact bytes of `notifications/claude/channel`;
   - a client asking for `2026-07-28` never gets it;
+  - a `logging/setLevel` carrying a marker never puts the marker in the
+    logs (SDK lines below `warn` are dropped);
   - the retry rule;
   - exit codes 0, 1, and 2.
 
@@ -373,7 +375,9 @@ govulncheck, build.
       Code 2.1.287. Use `--name smoke_<uuid>` and a prompt after `--`, as in
       E1b.
 - [ ] Record the results in `spec/README.md`, and fix the spec wherever
-      reality differs.
+      reality differs. Include the startup notice's lines: whether
+      `no MCP server configured with that name` shows up in a normal run
+      decides what preflight step 5 in operations.md tells operators.
 - [ ] Update the README status line: code present, MVP.
 - [ ] The user tags `v0.1.0`.
 

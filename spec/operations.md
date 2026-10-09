@@ -46,12 +46,13 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 - **Network exposure:** HTTP binds a loopback address only.
 - **HTTP server:** `ReadHeaderTimeout` 5 s and the 64 KiB body limit. Panics are recovered into 500 `internal`.
 - **Link:** socket mode 0600 inside a 0700 directory. A shim can only receive notifications for its own channel.
-- **Data handling:** notification content is never logged at any level, debug included; logs record `content_bytes`. This applies to the shim as well: Claude Code stores an MCP server's stderr in its own debug log, so shim logs end up under `~/.claude/debug`. Debug logs may record JSON-RPC method names, the negotiated protocol version, and client info, but never message parameters. The SDK's `LoggingTransport` is therefore not used (it logs whole messages).
+- **Data handling:** notification content is never logged at any level, debug included; logs record `content_bytes`. This applies to the shim as well: Claude Code stores an MCP server's stderr in its own debug log, so shim logs end up under `~/.claude/debug`. Debug logs may record JSON-RPC method names, the negotiated protocol version, and client info, but never message parameters. The SDK's `LoggingTransport` is therefore not used (it logs whole messages). The SDK's own log lines are kept only at `warn` and above: at `info`, go-sdk v1.8.0 logs values from incoming messages verbatim (the level in `logging/setLevel`).
 
 ## Logging
 
 - `log/slog` to stderr in both modes; JSON by default.
 - Common keys: `channel_id`, `notification_id`, `state`, `failure_reason`, `error`.
+- In the shim, lines from the MCP SDK carry `component: mcp_sdk`, and only those at `warn` or above are written (Data handling above).
 - Logged at `info`:
   - `router started` and `router stopping`
   - `channel registered`, `channel removed`, and `channel rejected`
@@ -66,13 +67,15 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 | 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) |
 | 2 | Invalid flags | Missing or invalid channel ID, invalid flags |
 
+A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next write, which a shell shows as 141 (channel-shim.md §1.5).
+
 ## Preflight checklist before an experiment (for example E1b)
 
 1. **Build:** `cd ~/repo/yasdef_channel_router && make build`, after code exists.
 2. **Start the router** in its own terminal: `bin/yasdef-channel-router serve --log-format text`. Leave it running.
 3. **Check it's alive:** `curl -s http://127.0.0.1:8790/healthz` should return `{"status":"ok",…}`. The coordinator should do the same check and stop if it fails.
 4. **After launching the session:** the channel appears in `GET /v1/channels`, and the router logs `channel registered`. If it doesn't appear within a few seconds, check `/mcp` in the session and the router log.
-5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, was seen next to a server that had loaded (M0), so it isn't a failure on its own.
+5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, was seen once in M0, with the right name and a loaded server, in a run whose delivery was broken for another reason (E-4b); what it means isn't known yet. If it appears, check that the name in it is `yasdef_channel`. Whether Claude Code accepted an event shows in the session transcript (the `enqueue` entry, see Troubleshooting).
 
 ## Troubleshooting
 
@@ -80,7 +83,8 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 |---|---|---|
 | `serve` exits with "address already in use" | Another router is running | `lsof -i :8790` |
 | Channel never appears; `/mcp` shows the server as failed | The router wasn't running and the shim gave up after its retry, or the channel ID is invalid or already in use | Router log (`channel rejected`); restart the router, then the session |
+| Channel never appears; the shim's log has `channel starting` but no `mcp initialized` | Claude Code didn't finish the MCP handshake, so the shim never connected to the router. One possible cause is a Claude Code version that no longer falls back to `initialize` after the shim refuses `2026-07-28` (in M0 it did, E-4) | `claude --debug …`, then the shim's lines in `~/.claude/debug/<session-id>.txt` |
 | Notification `written`, but Claude does nothing | The server isn't registered as a channel: the development-channels flag is missing, or `server:` names something else. Claude Code drops the event silently, and `/mcp` still shows the server as connected (M0, Q-2) | The startup notice in the session window. The session transcript `~/.claude/projects/<cwd>/<session-id>.jsonl` has no `queue-operation` `enqueue` entry for the event (an internal format; see "Results (M0)" in README.md) |
 | Notification `written`, but nothing happens in a `claude -p` session | Headless `-p` mode doesn't register a server loaded with the development flag as a channel, with or without a terminal (M0, E-7) | Run the session interactively; the router serves interactive sessions only |
-| The session shows "Channel messages from "yasdef_channel" are unavailable: this connection's protocol version has no channel delivery path" | The shim negotiated MCP `2026-07-28`, which the D-4 restriction should prevent | The shim's `SupportedProtocolVersions` setting and its unit test (D-4); `claude --debug …` |
+| The session shows "Channel messages from "yasdef_channel" are unavailable: this connection's protocol version has no channel delivery path" | The shim negotiated MCP `2026-07-28`, so the binary the session runs lacks the D-4 restriction | Which binary the session's MCP config starts, and its `version` output; a build with D-4 never negotiates that version |
 | Notification `failed: timeout` | The shim is alive but not answering | `claude --debug …`, then `~/.claude/debug/<session-id>.txt` |
