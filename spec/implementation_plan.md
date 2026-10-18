@@ -233,17 +233,17 @@ updated. `make all` green (lint clean); unit tests come in M3.
 
 ## M1 — `internal/link`
 
-- [ ] Add `github.com/stretchr/testify`.
-- [ ] Frame types `hello{channelId, pid}`, `ok`, `error{code, message}`,
+- [x] Add `github.com/stretchr/testify`.
+- [x] Frame types `hello{channelId, pid}`, `ok`, `error{code, message}`,
       `notify{id, content}`, `ack{id, error?}`, distinguished by a `type` field.
       Error-code constants `channel_id_in_use` and `invalid_channel_id`.
-- [ ] `ValidChannelID`, the shared check for `^[A-Za-z0-9_-]{1,128}$`.
-- [ ] An encoder that writes one JSON object per line, and a decoder that
+- [x] `ValidChannelID`, the shared check for `^[A-Za-z0-9_-]{1,128}$`.
+- [x] An encoder that writes one JSON object per line, and a decoder that
       enforces the 1 MiB line limit. Sentinel errors for an oversized frame,
       malformed JSON, and an unknown type.
-- [ ] Tests: a round trip per frame type, oversized frame, malformed JSON,
+- [x] Tests: a round trip per frame type, oversized frame, malformed JSON,
       unknown type, channel-ID validation.
-- [ ] `FuzzDecodeFrame` with a seed corpus in `testdata/fuzz/`.
+- [x] `FuzzDecodeFrame` with a seed corpus in `testdata/fuzz/`.
 
 **Exit:** `make all` green.
 
