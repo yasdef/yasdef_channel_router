@@ -32,7 +32,7 @@
 ### Router startup
 
 1. Bind the HTTP listener, which must be a loopback address. If the port is taken (another router, for example), exit 1. This bind doubles as the single-instance check.
-2. Create the socket directory with mode 0700 if it's missing. Remove any stale socket file, bind the socket, and set it to mode 0600.
+2. Create the socket directory with mode 0700 if it's missing. Remove any stale socket file, bind the socket, and set it to mode 0600. Anything else at that path is an error, and so is a socket something still listens on (another router on another port): exit 1.
 3. Log `router started`. `GET /healthz` now returns 200.
 
 ### Registration
@@ -55,7 +55,8 @@ router: X is free → registry[X] = connection   ◀── ok ──
 coordinator ── POST /v1/channels/X/notifications {content} ──▶ router
 router: guards (Host, Content-Type, body ≤ 64 KiB), then look up X (404 if absent)
 router: create record N (state sent), then write notify{id:N, content} to X's link
-        write error → N failed{channel_lost}, X removed, 502 channel_lost
+        write error, or the write not done within the ack timeout (a shim that stopped reading)
+                    → N failed{channel_lost}, X removed, 502 channel_lost
 router ── 202 {notificationId:N, state:"sent"} ──▶ coordinator
 router: time.AfterFunc(ack timeout 5 s) → if N is still sent: failed{timeout}
 shim: write notifications/claude/channel {content} to stdout
@@ -125,6 +126,7 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 | Link frame | 1 MiB |
 | Notification records kept | 1000 (the oldest is dropped) |
 | Ack timeout | 5 s (`--ack-timeout`) |
+| One link write | the ack timeout; past it the link is closed |
 
 ## Package layout (planned)
 

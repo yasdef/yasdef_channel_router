@@ -249,47 +249,50 @@ updated. `make all` green (lint clean); unit tests come in M3.
 
 ## M2 — `internal/router`
 
-- [ ] **Registry:** a map from channel ID to connection, behind an RWMutex.
+- [x] **Registry:** a map from channel ID to connection, behind an RWMutex.
       `Register` returns a sentinel for `channel_id_in_use`.
       `Remove(id, conn)` deletes only if the ID still maps to that connection.
       `List` returns channels oldest first. Each entry holds `connectedAt`,
       `shimPid`, and the counters `sent`, `written`, `failed`,
       `lastWrittenAt`.
-- [ ] **Notification records:** IDs of 16 random bytes in hex from
+- [x] **Notification records:** IDs of 16 random bytes in hex from
       `crypto/rand`; states `sent`, then `written` or
       `failed{shim_error|channel_lost|timeout}`. The first terminal state
       wins, and a late ack is logged at debug level and ignored. A
-      `time.AfterFunc` timer (the ack timeout is a parameter) is stopped on
-      the terminal state. At most 1000 records, the oldest evicted first.
-      Records outlive their channel.
-- [ ] **Link connection:** frame writes serialized by a mutex. One reader
+      `time.AfterFunc` timer (the ack timeout is a parameter), armed once
+      the frame is written, is stopped on the terminal state. At most 1000
+      records, the oldest evicted first. Records outlive their channel.
+- [x] **Link connection:** frame writes serialized by a mutex. One reader
       goroutine per connection that applies acks. When the connection
       closes, that goroutine is the single cleanup path: remove the ID only
-      if it still maps to this connection, fail the channel's records still
-      in `sent` with `channel_lost`, then close.
-- [ ] **Listener:** create the socket directory with mode 0700, remove a stale
-      socket file, bind, and set mode 0600. For each connection: read
-      `hello`, validate the ID, then register and reply `ok`, or reply
-      `error` and close. Whichever side detects a broken link closes the
-      socket (architecture.md, Disconnect).
+      if it still maps to this connection, close, then fail the channel's
+      records still in `sent` with `channel_lost` (closing first makes a
+      racing notify write fail, so its record is `channel_lost` too).
+- [x] **Listener:** create the socket directory with mode 0700, remove a stale
+      socket file (one nothing listens on), bind, and set mode 0600. For
+      each connection: read `hello`, validate the ID, then register and
+      reply `ok`, or reply `error` and close. Whichever side detects a
+      broken link closes the socket (architecture.md, Disconnect).
       **`ok` must be the first frame on the connection:** registration holds
       the connection's write lock from the registry insert until `ok` is
       written, and notify handlers take the same lock, so a POST arriving
       during registration waits. If writing `ok` fails, remove the
       registration and close. Lock order is the connection lock, then the
       registry lock, never the reverse (architecture.md, Registration).
-- [ ] **HTTP API** for the five operations in control-api.md:
+- [x] **HTTP API** for the five operations in control-api.md:
   - Guards: the `Host` check on every request (403), `application/json` on
     POST (415), `MaxBytesReader` of 64 KiB (413).
   - Strict JSON decoding, and the error envelope built from one code table.
   - `ReadHeaderTimeout` of 5 s, and panic recovery into a 500 `internal`.
-- [ ] **Notify handler order:** create the record, then write the frame under
+- [x] **Notify handler order:** create the record, then write the frame under
       the connection lock. On a write error, mark the record
       `failed{channel_lost}`, close the connection, and return 502. Otherwise
-      return 202.
-- [ ] Logging as in operations.md. Content is never logged; only
+      return 202. Every link write has a deadline of the ack timeout, so a
+      shim that stopped reading can't block a POST forever (added in M2
+      review).
+- [x] Logging as in operations.md. Content is never logged; only
       `content_bytes`.
-- [ ] Unit tests for everything listed for `router` in quality.md, using
+- [x] Unit tests for everything listed for `router` in quality.md, using
       `httptest` and real Unix sockets in short temporary directories (F-2):
   - every endpoint and error code;
   - the guards;

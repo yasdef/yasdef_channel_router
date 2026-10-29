@@ -1,0 +1,113 @@
+package router
+
+import (
+	"cmp"
+	"errors"
+	"slices"
+	"sync"
+	"time"
+)
+
+var errChannelIDInUse = errors.New("channel id in use")
+
+// channel is one registration of a connected shim. Registering the same ID
+// again creates a new channel, so a stale cleanup can tell the two apart.
+type channel struct {
+	id          string
+	pid         int
+	connectedAt time.Time
+	link        *linkConn
+	seq         uint64 // registration order; set by the registry
+
+	mu    sync.Mutex
+	stats channelStats
+}
+
+type channelStats struct {
+	sent, written, failed int
+	lastWrittenAt         time.Time
+}
+
+func (c *channel) countSent() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stats.sent++
+}
+
+func (c *channel) countOutcome(state string, at time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if state == stateWritten {
+		c.stats.written++
+		c.stats.lastWrittenAt = at
+	} else {
+		c.stats.failed++
+	}
+}
+
+func (c *channel) snapshot() channelStats {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.stats
+}
+
+// registry maps channel IDs to connected channels. Its lock is never held
+// during I/O.
+type registry struct {
+	mu       sync.RWMutex
+	channels map[string]*channel
+	lastSeq  uint64
+}
+
+func newRegistry() *registry {
+	return &registry{channels: make(map[string]*channel)}
+}
+
+// register adds ch, or returns errChannelIDInUse while another connection
+// holds its ID (D-8).
+func (r *registry) register(ch *channel) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, taken := r.channels[ch.id]; taken {
+		return errChannelIDInUse
+	}
+	r.lastSeq++
+	ch.seq = r.lastSeq
+	r.channels[ch.id] = ch
+	return nil
+}
+
+// remove deletes ch's ID only while it still maps to ch, so a stale cleanup
+// never removes a newer registration (architecture.md, Disconnect).
+func (r *registry) remove(ch *channel) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.channels[ch.id] == ch {
+		delete(r.channels, ch.id)
+	}
+}
+
+func (r *registry) get(id string) (*channel, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	ch, ok := r.channels[id]
+	return ch, ok
+}
+
+// list returns the channels oldest first.
+func (r *registry) list() []*channel {
+	r.mu.RLock()
+	chs := make([]*channel, 0, len(r.channels))
+	for _, ch := range r.channels {
+		chs = append(chs, ch)
+	}
+	r.mu.RUnlock()
+	slices.SortFunc(chs, func(a, b *channel) int { return cmp.Compare(a.seq, b.seq) })
+	return chs
+}
+
+func (r *registry) len() int {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.channels)
+}

@@ -21,7 +21,7 @@ Invalid values exit with code 2 and a message naming the flag.
 |---|---|---|
 | `--listen` | `127.0.0.1:8790` | Must be a loopback address (`127.0.0.0/8` or `::1`). |
 | `--socket` | `~/.yasdef/channel_router/router.sock` | Its directory is created with mode 0700 if missing. Socket paths are limited to about 104 bytes on macOS. |
-| `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. |
+| `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. It also limits each write to a shim's link: a write that takes longer closes the link (502 `channel_lost`). |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
 | `--log-format` | `json` | `json` or `text` |
 
@@ -37,7 +37,7 @@ A flag takes precedence over its environment variable. The shim reads environmen
 
 ## Files
 
-There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale file is removed, and deleted on clean shutdown. Nothing else is written.
+There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at that path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. Nothing else is written.
 
 ## Security model
 

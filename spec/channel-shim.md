@@ -81,7 +81,7 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 - **Framing:** UTF-8 JSON objects, one per line, each at most 1 MiB.
 - **Errors:** invalid JSON, an oversized frame, or an unknown `type` is a protocol error, and the receiver closes the connection.
 - **No version field:** both ends are the same binary (D-1).
-- **Order:** the router's first frame on a connection is always `ok` or `error`; `notify` frames come only after `ok` (architecture.md, Registration). A shim that receives anything else first treats it as a protocol error: it closes the connection and applies D-7.
+- **Order:** the router's first frame on a connection is always `ok` or `error`; `notify` frames come only after `ok` (architecture.md, Registration). A shim that receives anything else first treats it as a protocol error: it closes the connection and applies D-7. Likewise the router accepts only `hello` as the shim's first frame and only `ack` after it; anything else closes the connection.
 
 | Direction | Frame | When |
 |---|---|---|
