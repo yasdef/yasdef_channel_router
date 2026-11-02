@@ -310,7 +310,7 @@ more.
 
 ## M3 — `internal/shim` (grown from the spike)
 
-- [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
+- [x] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
       `YASDEF_SPIKE_CONTENT_FILE` and `YASDEF_SPIKE_ALL_VERSIONS`), and `mcp.LoggingTransport` completely. Search for
       `// spike:` markers. That transport logs whole messages,
       including notification content, which would also land in Claude Code's
@@ -318,22 +318,22 @@ more.
       Debug logging comes from our own code and may record JSON-RPC method
       names, the negotiated protocol version, client info, and
       `content_bytes`. Never `params.content`.
-- [ ] Configuration: the channel ID from `--id`, falling back to
-      `YASDEF_CHANNEL_ID`, then validated (invalid means exit 2). The socket
-      from `--socket`, falling back to `YASDEF_ROUTER_SOCKET`, then the default
-      path.
-- [ ] Link client: after `notifications/initialized`, dial the socket, send
+- [x] Configuration from the environment: the channel ID from
+      `YASDEF_CHANNEL_ID`, validated (invalid means exit 2), and the socket
+      from `YASDEF_ROUTER_SOCKET`, else the default path.
+- [x] Link client: after `notifications/initialized`, dial the socket, send
       `hello`, and wait for `ok` or `error`. Any other first frame is a
       protocol error: close and apply D-7. For each `notify`, emit the
       notification, then send `ack`, or `ack{error}` if writing failed.
-- [ ] Retry rule D-7, with an injected dialer and delay: one retry per
+- [x] Retry rule D-7, with an injected dialer and delay: one retry per
       incident, where an `error` frame counts as a failure. Exit 1 when the
       retry fails; a successful retry resets the rule.
-- [ ] Lifecycle: stdin EOF, SIGTERM, or SIGINT closes the link and exits 0.
+- [x] Lifecycle: stdin EOF, SIGTERM, or SIGINT closes the link and exits 0.
       Signals are handled in `cmd`; the shim exposes `Run(ctx)` and an
       exit-status mapping.
-- [ ] Unit tests for everything listed for `shim` in quality.md, using
-      `mcp.NewInMemoryTransports()`:
+- [x] Unit tests for everything listed for `shim` in quality.md, using
+      `mcp.IOTransport` over pipes, so the tests read the exact bytes on the
+      server's stdout (`NewInMemoryTransports` hands back decoded messages):
   - the `initialize` result (capability, `instructions`);
   - the exact bytes of `notifications/claude/channel`;
   - a client asking for `2026-07-28` never gets it;
@@ -347,7 +347,7 @@ more.
 ## M4 — `cmd` wiring and integration tests
 
 - [ ] `main`: the subcommands `serve`, `channel`, and `version`, with the
-      flags and environment variables from operations.md; exit codes 0, 1,
+      settings from operations.md (`serve` flags, `channel` environment); exit codes 0, 1,
       and 2; `slog` to stderr (JSON or text); `version` and `commit` set
       through `-ldflags`. `version` prints the version, commit, and Go
       version.

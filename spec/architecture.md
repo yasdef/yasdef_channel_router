@@ -128,6 +128,77 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 | Ack timeout | 5 s (`--ack-timeout`) |
 | One link write | the ack timeout; past it the link is closed |
 
+## Code map
+
+Each hop has a server and a client. The shim is a client towards the router and a server towards Claude Code:
+
+```
+coordinator ──HTTP──▶ router ──Unix socket──▶ shim ──stdout──▶ Claude Code
+   client      server   link server   link client  MCP server    MCP client
+```
+
+### Binary (`cmd/yasdef-channel-router`)
+
+One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the configuration, turns SIGINT and SIGTERM into a cancelled context, calls the package, and returns its exit code. Logs always go to stderr as JSON.
+
+| Subcommand | Calls | Configuration |
+|---|---|---|
+| `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
+| `serve` (M4) | `router.Listen`, `ServeLinks`, `ServeAPI` | Flags |
+| `version` (M4) | — | — |
+
+`defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, and `ValidChannelID`.
+
+### Router (`internal/router`), one process
+
+| Object | File | Role |
+|---|---|---|
+| `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout. |
+| HTTP API | http.go, api.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five handlers. |
+| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn` and its counters. |
+| `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. |
+| Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
+
+### Shim (`internal/shim`), one process per session
+
+| Object | File | Role |
+|---|---|---|
+| `Run` | server.go | Validates the channel ID (exit 2), builds the three objects below, starts the link client once the handshake is done, and maps how the run ended to an exit code. |
+| `server` (`*mcp.Server`, SDK) | server.go, `newServer` | Faces Claude Code: answers `initialize` with the capability, `instructions` and an allowed protocol version, and calls back on `notifications/initialized`. |
+| `transport` (`channelTransport`) | emitter.go | Wraps the SDK's stdio connection. Its `emit(content)` writes one `notifications/claude/channel`, which the SDK has no API for. |
+| `client` (`linkClient`) | client.go | Faces the router. One per process. `run` loops over attempts under D-7; each `session` is one connection: `hello`, `ok`, then `notify` → `emit` → `ack`. |
+
+The link client knows nothing about MCP: `Run` hands it `transport.emit` as a function.
+
+How the shim ends:
+
+| Event | Path | Exit |
+|---|---|---|
+| Invalid channel ID | `Run` returns before serving | 2 |
+| Session ends (stdin EOF) | `server.Run` returns; `Run` cancels the link client, which closes the link | 0 |
+| SIGINT or SIGTERM | `cmd` cancels the context; same path | 0 |
+| Router unreachable after the retry | `linkClient.run` returns an error and cancels the MCP session | 1 |
+
+### Registration through the code
+
+1. Claude Code finishes the handshake; the SDK calls back, and `Run` starts `linkClient.run`.
+2. `session` (shim) dials and sends `hello`.
+3. `register` (router, link.go) validates the ID and, holding the link's write lock, inserts it with `registry.register` and writes `ok`, or writes `error` and closes.
+4. `session` reads `ok` and starts relaying. An `error` or a failed dial goes back to `run`, which applies D-7.
+
+### One notification through the code
+
+1. `notifyChannelByChannelID` (router, api.go) creates the record in `sent`, then writes `notify` to the channel's link.
+2. `session` (shim, client.go) reads the frame and calls `relay`, which calls `emit` (emitter.go), which writes the line to stdout.
+3. `relay` returns the `ack`, and `session` writes it to the link.
+4. `readAcks` (router, link.go) applies it through `records.ack` (records.go): `written`, or `failed{shim_error}` for an ack with an error. With no ack, the timer makes it `failed{timeout}`.
+5. The coordinator reads the state with `getNotificationById`.
+
+### Disconnect through the code
+
+1. The shim exits, which closes its end of the link.
+2. `readAcks` sees EOF, and `serveLink` cleans up: `registry.remove` (only if the ID still maps to this registration), close the link, then `records.failPending`, which turns the channel's records still in `sent` into `failed{channel_lost}`.
+
 ## Package layout (planned)
 
 ```

@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/yasdef/yasdef_channel_router/internal/shim"
@@ -47,21 +49,47 @@ func run(args []string) int {
 }
 
 func runChannel(logger *slog.Logger) int {
+	cfg, err := channelConfig(os.Getenv)
+	if err != nil {
+		logger.Error("invalid channel configuration", slog.Any("error", err))
+		return exitUsage
+	}
+	cfg.Version = version
+	cfg.Logger = logger
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	spike, err := shim.SpikeConfigFromEnv(os.Getenv) // spike: removed in M3
-	if err != nil {
-		logger.Error("invalid spike configuration", slog.Any("error", err))
-		return exitUsage
-	}
-
 	logger.Info("channel starting", slog.String("version", version), slog.String("commit", commit))
-	err = shim.Run(ctx, shim.Config{Version: version, Logger: logger, Spike: spike})
+	err = shim.Run(ctx, cfg)
+	code := shim.ExitCode(err)
 	if err != nil {
-		logger.Error("channel stopped", slog.Any("error", err))
-		return exitError
+		logger.Error("channel stopped", slog.Int("exit_code", code), slog.Any("error", err))
+		return code
 	}
 	logger.Info("channel stopped")
 	return exitOK
+}
+
+// channelConfig reads the shim's settings from the environment, which the
+// session's MCP config sets in its env block (channel-shim.md §1.1).
+func channelConfig(getenv func(string) string) (shim.Config, error) {
+	socket := getenv("YASDEF_ROUTER_SOCKET")
+	if socket == "" {
+		path, err := defaultSocketPath()
+		if err != nil {
+			return shim.Config{}, err
+		}
+		socket = path
+	}
+	return shim.Config{ChannelID: getenv("YASDEF_CHANNEL_ID"), SocketPath: socket}, nil
+}
+
+// defaultSocketPath is the link socket both serve and channel use by default.
+func defaultSocketPath() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("default socket path: %w", err)
+	}
+	return filepath.Join(home, ".yasdef", "channel_router", "router.sock"), nil
 }

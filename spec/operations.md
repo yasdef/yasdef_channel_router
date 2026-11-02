@@ -13,7 +13,7 @@ The router runs in the foreground. Keep it in its own terminal for the length of
 
 ## Configuration
 
-Invalid values exit with code 2 and a message naming the flag.
+Invalid values exit with code 2 and a message naming the setting.
 
 ### `serve`
 
@@ -27,13 +27,13 @@ Invalid values exit with code 2 and a message naming the flag.
 
 ### `channel` (the shim)
 
-| Flag | Environment variable | Default | Notes |
-|---|---|---|---|
-| `--id` | `YASDEF_CHANNEL_ID` | — (required) | `^[A-Za-z0-9_-]{1,128}$`. Missing or invalid: exit 2. |
-| `--socket` | `YASDEF_ROUTER_SOCKET` | `~/.yasdef/channel_router/router.sock` | Must match the router. |
-| `--log-level` | `YASDEF_LOG_LEVEL` | `info` | Logs always go to stderr in JSON. |
+Set through environment variables, in the `env` block of the session's MCP config (channel-shim.md §1.1).
 
-A flag takes precedence over its environment variable. The shim reads environment variables because the MCP config's `env` block is the natural place to set them.
+| Environment variable | Default | Notes |
+|---|---|---|
+| `YASDEF_CHANNEL_ID` | — (required) | `^[A-Za-z0-9_-]{1,128}$`. Missing or invalid: exit 2. |
+| `YASDEF_ROUTER_SOCKET` | `~/.yasdef/channel_router/router.sock` | Must match the router's `--socket`. |
+| `YASDEF_LOG_LEVEL` | `info` | Logs always go to stderr in JSON. |
 
 ## Files
 
@@ -65,7 +65,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 |---|---|---|
 | 0 | Clean shutdown | stdin closed or signal |
 | 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) |
-| 2 | Invalid flags | Missing or invalid channel ID, invalid flags |
+| 2 | Invalid flags | Missing or invalid channel ID, invalid log level |
 
 A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next write, which a shell shows as 141 (channel-shim.md §1.5).
 
