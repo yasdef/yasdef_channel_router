@@ -374,14 +374,14 @@ govulncheck, build.
 
 ## M5 — Manual end-to-end check and `v0.1.0`
 
-- [ ] `make build`, then the manual smoke test in quality.md against Claude
+- [x] `make build`, then the manual smoke test in quality.md against Claude
       Code 2.1.287. Use `--name smoke_<uuid>` and a prompt after `--`, as in
-      E1b.
-- [ ] Record the results in `spec/README.md`, and fix the spec wherever
+      E1b. Ran on 2.1.318.
+- [x] Record the results in `spec/README.md`, and fix the spec wherever
       reality differs. Include the startup notice's lines: whether
       `no MCP server configured with that name` shows up in a normal run
       decides what preflight step 5 in operations.md tells operators.
-- [ ] Update the README status line: code present, MVP.
+- [x] Update the README status line: code present, MVP.
 - [ ] The user tags `v0.1.0`.
 
 **Exit:** the smoke test passed and its results are recorded.

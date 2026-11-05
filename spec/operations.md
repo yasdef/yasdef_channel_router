@@ -75,7 +75,7 @@ A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next
 2. **Start the router** in its own terminal: `bin/yasdef-channel-router serve --log-format text`. Leave it running.
 3. **Check it's alive:** `curl -s http://127.0.0.1:8790/healthz` should return `{"status":"ok",…}`. The coordinator should do the same check and stop if it fails.
 4. **After launching the session:** the channel appears in `GET /v1/channels`, and the router logs `channel registered`. If it doesn't appear within a few seconds, check `/mcp` in the session and the router log.
-5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, was seen once in M0, with the right name and a loaded server, in a run whose delivery was broken for another reason (E-4b); what it means isn't known yet. If it appears, check that the name in it is `yasdef_channel`. Whether Claude Code accepted an event shows in the session transcript (the `enqueue` entry, see Troubleshooting).
+5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, also appears in working runs (M5, Claude Code 2.1.318) and doesn't indicate a fault; just check that the name in it is `yasdef_channel`. Whether Claude Code accepted an event shows in the session transcript (the `enqueue` entry, see Troubleshooting).
 
 ## Troubleshooting
 

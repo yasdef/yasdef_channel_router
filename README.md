@@ -7,7 +7,9 @@ A local router that pushes prompts into **running Claude Code sessions** through
 coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (channel) ──stdio MCP──▶ Claude Code session
 ```
 
-**Status:** specification stage (spec v0.2, a deliberately minimal MVP). The only code so far is the M0 spike of the shim (`channel`); the router isn't built yet. The tooling (module, linters, test gates) is in place.
+**Status:** MVP code present (spec v0.2). The router (`serve`) and the shim (`channel`) are built and tested, and the manual smoke test passed against Claude Code 2.1.318 (spec/README.md, "Results (M5)").
+
+To try it by hand, follow [QUICK_DEMO.md](QUICK_DEMO.md): from starting the router to shutting everything down, in five steps.
 
 ## Specification
 
