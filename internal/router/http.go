@@ -123,7 +123,7 @@ func (r *Router) handle(h func(http.ResponseWriter, *http.Request) error) http.H
 func (r *Router) checkHost(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if !loopbackHost(req) {
-			r.writeError(w, &apiError{code: codeForbiddenHost, message: "host must be 127.0.0.1, localhost or [::1] with the router's port"})
+			r.writeError(w, &apiError{code: codeForbiddenHost, message: "host must be localhost or a loopback IP with the router's port"})
 			return
 		}
 		next.ServeHTTP(w, req)
@@ -143,12 +143,12 @@ func loopbackHost(req *http.Request) bool {
 	if err != nil || reqPort != port {
 		return false
 	}
-	switch strings.ToLower(host) {
-	case "127.0.0.1", "localhost", "::1":
+	if strings.EqualFold(host, "localhost") {
 		return true
-	default:
-		return false
 	}
+	// An IP literal can't be rebound, and --listen may be any loopback IP.
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 func (r *Router) recoverPanics(next http.Handler) http.Handler {

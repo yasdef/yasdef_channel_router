@@ -18,7 +18,7 @@ The operation names are the `operationId`s in `openapi.yaml`.
 
 - **Base URL:** `http://127.0.0.1:8790`, or whatever `--listen` sets. There's no authentication (decision D-2).
 - **Guards against web pages:**
-  - Requests whose `Host` isn't `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` get 403 `forbidden_host`. This blocks DNS rebinding.
+  - Requests whose `Host` isn't `localhost:<port>` or a loopback IP literal with the router's port (`127.0.0.0/8`, for example `127.0.0.1:<port>`, or `[::1]:<port>`) get 403 `forbidden_host`. This blocks DNS rebinding: an IP literal can't be rebound. Any loopback IP is accepted because `--listen` may be any loopback address (operations.md).
   - A POST whose `Content-Type` isn't `application/json` gets 415 `unsupported_media_type`. A browser can't send that content type cross-site without asking permission first, which the router never grants.
   - The router sends no CORS headers.
 - **JSON:** responses are `application/json; charset=utf-8`. Request bodies are decoded strictly: unknown fields get 400 `invalid_request`.

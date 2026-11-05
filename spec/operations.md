@@ -19,7 +19,7 @@ Invalid values exit with code 2 and a message naming the setting.
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--listen` | `127.0.0.1:8790` | Must be a loopback address (`127.0.0.0/8` or `::1`). |
+| `--listen` | `127.0.0.1:8790` | Must be a loopback IP literal (`127.0.0.0/8` or `::1`) with a port; a host name such as `localhost` is refused, since it could resolve elsewhere. The `Host` guard accepts any loopback IP, so every allowed address is reachable (control-api.md). |
 | `--socket` | `~/.yasdef/channel_router/router.sock` | Its directory is created with mode 0700 if missing. Socket paths are limited to about 104 bytes on macOS. |
 | `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. It also limits each write to a shim's link: a write that takes longer closes the link (502 `channel_lost`). |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |

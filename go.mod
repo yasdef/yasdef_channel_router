@@ -2,7 +2,7 @@ module github.com/yasdef/yasdef_channel_router
 
 go 1.26.0
 
-toolchain go1.26.8
+toolchain go1.26.10
 
 require (
 	github.com/modelcontextprotocol/go-sdk v1.8.0

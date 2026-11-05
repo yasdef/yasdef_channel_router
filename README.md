@@ -28,7 +28,7 @@ Start with [spec/README.md](spec/README.md): purpose, scope, requirements, decis
 Working rules for contributors and coding agents are in [AGENTS.md](AGENTS.md).
 The milestone-by-milestone plan is [spec/implementation_plan.md](spec/implementation_plan.md).
 
-Requires Go. go.mod pins Go 1.26 (`toolchain go1.26.8`), which the go command downloads automatically.
+Requires Go. go.mod pins Go 1.26 (`toolchain go1.26.10`), which the go command downloads automatically.
 
 ```sh
 make tools        # pinned golangci-lint v2.11.4 and govulncheck v1.8.0 into bin/tools

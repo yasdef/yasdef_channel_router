@@ -4,7 +4,7 @@
 
 | Tool | Version | How it's used |
 |---|---|---|
-| Go | 1.26 (`toolchain go1.26.8` in go.mod) | Switched to automatically with `GOTOOLCHAIN=auto`. The local default toolchain (1.23) is older. |
+| Go | 1.26 (`toolchain go1.26.10` in go.mod) | Switched to automatically with `GOTOOLCHAIN=auto`. The local default toolchain (1.23) is older. |
 | golangci-lint | v2.11.4, built into `bin/tools` with the project toolchain | `make lint`, `make fmt`, `make fmt-check`, `make lint-config`. It never uses a copy from `PATH`, because the linter must be built with Go ≥ the module's Go version. |
 | govulncheck | v1.8.0 in `bin/tools` | `make vuln` |
 | Formatters | gofumpt and goimports, run through `golangci-lint fmt` | |

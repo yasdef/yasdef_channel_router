@@ -346,24 +346,24 @@ more.
 
 ## M4 — `cmd` wiring and integration tests
 
-- [ ] `main`: the subcommands `serve`, `channel`, and `version`, with the
+- [x] `main`: the subcommands `serve`, `channel`, and `version`, with the
       settings from operations.md (`serve` flags, `channel` environment); exit codes 0, 1,
       and 2; `slog` to stderr (JSON or text); `version` and `commit` set
       through `-ldflags`. `version` prints the version, commit, and Go
       version.
-- [ ] `serve` startup:
+- [x] `serve` startup:
   - check that `--listen` is a loopback address;
   - bind TCP first (exit 1 if the port is taken);
   - bind the socket;
   - log `router started` with the actual `listen` address (F-3).
-- [ ] `serve` shutdown: `http.Server.Shutdown` with a 5 s limit, close the
+- [x] `serve` shutdown: `http.Server.Shutdown` with a 5 s limit, close the
       listener and the links, remove the socket file, exit 0.
-- [ ] `test/integration` (build tag `integration`):
+- [x] `test/integration` (build tag `integration`):
   - a `TestMain` that builds the binary once into a short temporary directory;
   - helpers that start `serve` with `--listen 127.0.0.1:0` and a short socket
     path;
   - a fake MCP client speaking raw JSON-RPC over the shim's stdin and stdout.
-- [ ] The four scenarios in quality.md: the main path, disconnect, router
+- [x] The four scenarios in quality.md: the main path, disconnect, router
       starting late (plus the variant where it never starts), and duplicate
       ID. The main path runs both processes at `--log-level debug` and checks
       that a unique marker in the content never appears in either process's

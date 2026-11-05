@@ -118,7 +118,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | D-8 | Duplicate channel IDs: the connected shim keeps the ID. The newcomer gets `error{channel_id_in_use}` and the connection is closed; it then follows D-7. A shim reconnecting after its own link closed isn't a duplicate: the router frees the ID as soon as that connection closes (FR-8), well before the 5 s retry (architecture.md, Disconnect). | It costs one map lookup and never disturbs a working channel. |
 | D-9 | Libraries: standard `flag` with subcommands, `log/slog`, and testify for tests. `go.uber.org/goleak` is allowed in tests but not required. | Few dependencies. |
 | D-10 | Module path `github.com/yasdef/yasdef_channel_router`, the yasdef GitHub organization (like `yasdef-cli`). | Confirmed by the user on 2026-10-04. The remote repository will be created later under that path; until then all work is local, with nothing to push. |
-| D-11 | Go 1.26 with toolchain go1.26.8. golangci-lint v2.11.4 and govulncheck v1.8.0 are pinned and built with that toolchain. | Go 1.25 is out of support since Go 1.27. golangci-lint must be built with a Go version at least as new as the module's. |
+| D-11 | Go 1.26 with toolchain go1.26.10. golangci-lint v2.11.4 and govulncheck v1.8.0 are pinned and built with that toolchain. | Go 1.25 is out of support since Go 1.27. golangci-lint must be built with a Go version at least as new as the module's. Raised from go1.26.8 on 2026-11-02 (M4): govulncheck reported standard-library vulnerabilities reachable from the router (net/http, crypto/tls, crypto/x509, mime/multipart), fixed in go1.26.9 and go1.26.10. |
 
 ## Open questions to verify
 

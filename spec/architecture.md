@@ -144,8 +144,8 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | Subcommand | Calls | Configuration |
 |---|---|---|
 | `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
-| `serve` (M4) | `router.Listen`, `ServeLinks`, `ServeAPI` | Flags |
-| `version` (M4) | — | — |
+| `serve` | `router.Listen`, `ServeLinks`, `ServeAPI` | Flags |
+| `version` | — | — |
 
 `defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, and `ValidChannelID`.
 
