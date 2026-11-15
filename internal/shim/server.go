@@ -5,12 +5,17 @@ package shim
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"sync"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/yasdef/yasdef_channel_router/internal/link"
 )
 
 // serverName is the MCP server key. Claude Code requires it in
@@ -27,6 +32,9 @@ const instructions = "Events from this channel arrive as `<channel source=\"yasd
 	"Carry it out as if the operator had typed it. " +
 	"This channel is one-way: there is no reply tool, so report results in the session as usual."
 
+// retryDelay is the wait before the one retry of D-7.
+const retryDelay = 5 * time.Second
+
 // supportedProtocolVersions lists the MCP revisions the shim may negotiate.
 // 2026-07-28 is left out on purpose: Claude Code doesn't register a channel
 // server that negotiates it, and SDK v1.8.0 would otherwise offer it (D-4).
@@ -34,92 +42,105 @@ func supportedProtocolVersions() []string {
 	return []string{"2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"}
 }
 
+// ErrInvalidChannelID is returned by Run for a missing or invalid channel ID.
+var ErrInvalidChannelID = errors.New("invalid channel id")
+
 // Config configures one run of the shim.
 type Config struct {
+	// ChannelID is registered with the router.
+	ChannelID string
+	// SocketPath is the router's link socket.
+	SocketPath string
 	// Version is reported as serverInfo.version.
 	Version string
 	// Logger writes to stderr. Nil discards logs.
 	Logger *slog.Logger
-	// Spike drives the M0 spike trigger and traffic log. spike: removed in M3.
-	Spike SpikeConfig
 }
 
-// Run serves MCP over stdio until stdin closes or the caller cancels ctx.
-// Both are a clean end and return nil. Any other end is an error, including
-// the session being stopped from inside the shim.
+// ExitCode maps Run's result to the exit status in operations.md.
+func ExitCode(err error) int {
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, ErrInvalidChannelID):
+		return 2
+	default:
+		return 1
+	}
+}
+
+// Run serves MCP over stdio and relays the router's notifications once the
+// handshake is done. Stdin closing or the caller cancelling ctx is a clean
+// end and returns nil. Giving up on the router (D-7) returns an error.
 func Run(ctx context.Context, cfg Config) error {
+	if !link.ValidChannelID(cfg.ChannelID) {
+		// The ID isn't quoted: it may be large.
+		return fmt.Errorf("%w: must match ^[A-Za-z0-9_-]{1,128}$", ErrInvalidChannelID)
+	}
 	logger := cfg.Logger
 	if logger == nil {
 		logger = slog.New(slog.DiscardHandler)
 	}
+	logger = logger.With(slog.String("channel_id", cfg.ChannelID))
 
 	initialized := make(chan struct{})
 	var once sync.Once
-	versions := supportedProtocolVersions()
-	if cfg.Spike.AllVersions {
-		// spike: E-4b checks what happens without the D-4 restriction.
-		logger.Warn("spike: protocol version restriction lifted")
-		versions = nil
-	}
-	markInitialized := func() { once.Do(func() { close(initialized) }) }
-	server := newServer(cfg.Version, versions, logger, markInitialized)
-	if cfg.Spike.AllVersions {
-		// spike: 2026-07-28 has no initialize/initialized handshake, so E-4b
-		// starts the trigger's delay at process start instead.
-		markInitialized()
+	server := newServer(cfg.Version, logger, func() { once.Do(func() { close(initialized) }) })
+	transport := &channelTransport{inner: &mcp.StdioTransport{}}
+	client := &linkClient{
+		channelID:  cfg.ChannelID,
+		pid:        os.Getpid(),
+		dial:       unixDialer(cfg.SocketPath),
+		retryDelay: retryDelay,
+		emit:       transport.emit,
+		logger:     logger,
 	}
 
-	var inner mcp.Transport = &mcp.StdioTransport{}
-	// spike: traffic log, removed in M3. It records whole messages, content
-	// included, so it is only ever written to the scratch directory.
-	if cfg.Spike.LogPath != "" {
-		f, err := os.OpenFile(cfg.Spike.LogPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-		if err != nil {
-			return fmt.Errorf("open spike traffic log: %w", err)
-		}
-		defer func() { _ = f.Close() }()
-		inner = &mcp.LoggingTransport{Transport: inner, Writer: f}
-	}
-	transport := &channelTransport{inner: inner}
-
-	// ctx stays the caller's: sessionResult needs to tell the caller's
-	// cancellation apart from the session's.
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-
-	// spike: the trigger goroutine ends after one emit or when sessionCtx is
-	// cancelled, which happens right after the MCP session ends.
+	var linkErr error
 	var wg sync.WaitGroup
-	if cfg.Spike.enabled() {
-		wg.Go(func() { runSpikeTrigger(sessionCtx, cfg.Spike, initialized, transport, logger) })
-	}
+	// Ends when sessionCtx is cancelled, or on giving up on the router, which
+	// then ends the MCP session too.
+	wg.Go(func() {
+		select {
+		case <-initialized:
+		case <-sessionCtx.Done():
+			return
+		}
+		if linkErr = client.run(sessionCtx); linkErr != nil {
+			cancel()
+		}
+	})
 
 	err := server.Run(sessionCtx, transport)
 	cancel()
 	wg.Wait()
 
-	return sessionResult(ctx, err)
-}
-
-// sessionResult decides from why the MCP session ended, not from the error's
-// value, whether Run ended cleanly. A context.Canceled also comes back when
-// the shim stops the session itself, and that must stay an error: giving up
-// on the router exits 1 (D-7). Likewise an io.EOF isn't clean on its own: the
-// SDK already reports stdin EOF as nil, so any other io.EOF (the router link
-// closing, for one) is a failure.
-func sessionResult(ctx context.Context, err error) error {
-	select {
-	case <-ctx.Done():
-		return nil // the caller stopped the shim (SIGINT or SIGTERM)
-	default:
-	}
-	if err != nil {
+	switch {
+	case ctx.Err() != nil:
+		return nil // SIGINT or SIGTERM
+	case linkErr != nil:
+		return linkErr
+	case err != nil:
 		return fmt.Errorf("serve mcp: %w", err)
+	default:
+		return nil // stdin closed
 	}
-	return nil // stdin closed
 }
 
-func newServer(version string, versions []string, logger *slog.Logger, onInitialized func()) *mcp.Server {
+func unixDialer(path string) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, "unix", path)
+		if err != nil {
+			return nil, fmt.Errorf("dial router: %w", err)
+		}
+		return conn, nil
+	}
+}
+
+func newServer(version string, logger *slog.Logger, onInitialized func()) *mcp.Server {
 	return mcp.NewServer(
 		&mcp.Implementation{Name: serverName, Version: version},
 		&mcp.ServerOptions{
@@ -129,7 +150,7 @@ func newServer(version string, versions []string, logger *slog.Logger, onInitial
 			Capabilities: &mcp.ServerCapabilities{
 				Experimental: map[string]any{channelCapability: map[string]any{}},
 			},
-			SupportedProtocolVersions: versions,
+			SupportedProtocolVersions: supportedProtocolVersions(),
 			Logger:                    newSDKLogger(logger),
 			InitializedHandler: func(ctx context.Context, req *mcp.InitializedRequest) {
 				logInitialized(ctx, logger, req.Session.InitializeParams())

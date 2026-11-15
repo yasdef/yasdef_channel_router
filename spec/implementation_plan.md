@@ -233,63 +233,66 @@ updated. `make all` green (lint clean); unit tests come in M3.
 
 ## M1 — `internal/link`
 
-- [ ] Add `github.com/stretchr/testify`.
-- [ ] Frame types `hello{channelId, pid}`, `ok`, `error{code, message}`,
+- [x] Add `github.com/stretchr/testify`.
+- [x] Frame types `hello{channelId, pid}`, `ok`, `error{code, message}`,
       `notify{id, content}`, `ack{id, error?}`, distinguished by a `type` field.
       Error-code constants `channel_id_in_use` and `invalid_channel_id`.
-- [ ] `ValidChannelID`, the shared check for `^[A-Za-z0-9_-]{1,128}$`.
-- [ ] An encoder that writes one JSON object per line, and a decoder that
+- [x] `ValidChannelID`, the shared check for `^[A-Za-z0-9_-]{1,128}$`.
+- [x] An encoder that writes one JSON object per line, and a decoder that
       enforces the 1 MiB line limit. Sentinel errors for an oversized frame,
       malformed JSON, and an unknown type.
-- [ ] Tests: a round trip per frame type, oversized frame, malformed JSON,
+- [x] Tests: a round trip per frame type, oversized frame, malformed JSON,
       unknown type, channel-ID validation.
-- [ ] `FuzzDecodeFrame` with a seed corpus in `testdata/fuzz/`.
+- [x] `FuzzDecodeFrame` with a seed corpus in `testdata/fuzz/`.
 
 **Exit:** `make all` green.
 
 ## M2 — `internal/router`
 
-- [ ] **Registry:** a map from channel ID to connection, behind an RWMutex.
+- [x] **Registry:** a map from channel ID to connection, behind an RWMutex.
       `Register` returns a sentinel for `channel_id_in_use`.
       `Remove(id, conn)` deletes only if the ID still maps to that connection.
       `List` returns channels oldest first. Each entry holds `connectedAt`,
       `shimPid`, and the counters `sent`, `written`, `failed`,
       `lastWrittenAt`.
-- [ ] **Notification records:** IDs of 16 random bytes in hex from
+- [x] **Notification records:** IDs of 16 random bytes in hex from
       `crypto/rand`; states `sent`, then `written` or
       `failed{shim_error|channel_lost|timeout}`. The first terminal state
       wins, and a late ack is logged at debug level and ignored. A
-      `time.AfterFunc` timer (the ack timeout is a parameter) is stopped on
-      the terminal state. At most 1000 records, the oldest evicted first.
-      Records outlive their channel.
-- [ ] **Link connection:** frame writes serialized by a mutex. One reader
+      `time.AfterFunc` timer (the ack timeout is a parameter), armed once
+      the frame is written, is stopped on the terminal state. At most 1000
+      records, the oldest evicted first. Records outlive their channel.
+- [x] **Link connection:** frame writes serialized by a mutex. One reader
       goroutine per connection that applies acks. When the connection
       closes, that goroutine is the single cleanup path: remove the ID only
-      if it still maps to this connection, fail the channel's records still
-      in `sent` with `channel_lost`, then close.
-- [ ] **Listener:** create the socket directory with mode 0700, remove a stale
-      socket file, bind, and set mode 0600. For each connection: read
-      `hello`, validate the ID, then register and reply `ok`, or reply
-      `error` and close. Whichever side detects a broken link closes the
-      socket (architecture.md, Disconnect).
+      if it still maps to this connection, close, then fail the channel's
+      records still in `sent` with `channel_lost` (closing first makes a
+      racing notify write fail, so its record is `channel_lost` too).
+- [x] **Listener:** create the socket directory with mode 0700, remove a stale
+      socket file (one nothing listens on), bind, and set mode 0600. For
+      each connection: read `hello`, validate the ID, then register and
+      reply `ok`, or reply `error` and close. Whichever side detects a
+      broken link closes the socket (architecture.md, Disconnect).
       **`ok` must be the first frame on the connection:** registration holds
       the connection's write lock from the registry insert until `ok` is
       written, and notify handlers take the same lock, so a POST arriving
       during registration waits. If writing `ok` fails, remove the
       registration and close. Lock order is the connection lock, then the
       registry lock, never the reverse (architecture.md, Registration).
-- [ ] **HTTP API** for the five operations in control-api.md:
+- [x] **HTTP API** for the five operations in control-api.md:
   - Guards: the `Host` check on every request (403), `application/json` on
     POST (415), `MaxBytesReader` of 64 KiB (413).
   - Strict JSON decoding, and the error envelope built from one code table.
   - `ReadHeaderTimeout` of 5 s, and panic recovery into a 500 `internal`.
-- [ ] **Notify handler order:** create the record, then write the frame under
+- [x] **Notify handler order:** create the record, then write the frame under
       the connection lock. On a write error, mark the record
       `failed{channel_lost}`, close the connection, and return 502. Otherwise
-      return 202.
-- [ ] Logging as in operations.md. Content is never logged; only
+      return 202. Every link write has a deadline of the ack timeout, so a
+      shim that stopped reading can't block a POST forever (added in M2
+      review).
+- [x] Logging as in operations.md. Content is never logged; only
       `content_bytes`.
-- [ ] Unit tests for everything listed for `router` in quality.md, using
+- [x] Unit tests for everything listed for `router` in quality.md, using
       `httptest` and real Unix sockets in short temporary directories (F-2):
   - every endpoint and error code;
   - the guards;
@@ -307,7 +310,7 @@ more.
 
 ## M3 — `internal/shim` (grown from the spike)
 
-- [ ] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
+- [x] Remove the spike trigger, the `YASDEF_SPIKE_*` variables (including
       `YASDEF_SPIKE_CONTENT_FILE` and `YASDEF_SPIKE_ALL_VERSIONS`), and `mcp.LoggingTransport` completely. Search for
       `// spike:` markers. That transport logs whole messages,
       including notification content, which would also land in Claude Code's
@@ -315,22 +318,22 @@ more.
       Debug logging comes from our own code and may record JSON-RPC method
       names, the negotiated protocol version, client info, and
       `content_bytes`. Never `params.content`.
-- [ ] Configuration: the channel ID from `--id`, falling back to
-      `YASDEF_CHANNEL_ID`, then validated (invalid means exit 2). The socket
-      from `--socket`, falling back to `YASDEF_ROUTER_SOCKET`, then the default
-      path.
-- [ ] Link client: after `notifications/initialized`, dial the socket, send
+- [x] Configuration from the environment: the channel ID from
+      `YASDEF_CHANNEL_ID`, validated (invalid means exit 2), and the socket
+      from `YASDEF_ROUTER_SOCKET`, else the default path.
+- [x] Link client: after `notifications/initialized`, dial the socket, send
       `hello`, and wait for `ok` or `error`. Any other first frame is a
       protocol error: close and apply D-7. For each `notify`, emit the
       notification, then send `ack`, or `ack{error}` if writing failed.
-- [ ] Retry rule D-7, with an injected dialer and delay: one retry per
+- [x] Retry rule D-7, with an injected dialer and delay: one retry per
       incident, where an `error` frame counts as a failure. Exit 1 when the
       retry fails; a successful retry resets the rule.
-- [ ] Lifecycle: stdin EOF, SIGTERM, or SIGINT closes the link and exits 0.
+- [x] Lifecycle: stdin EOF, SIGTERM, or SIGINT closes the link and exits 0.
       Signals are handled in `cmd`; the shim exposes `Run(ctx)` and an
       exit-status mapping.
-- [ ] Unit tests for everything listed for `shim` in quality.md, using
-      `mcp.NewInMemoryTransports()`:
+- [x] Unit tests for everything listed for `shim` in quality.md, using
+      `mcp.IOTransport` over pipes, so the tests read the exact bytes on the
+      server's stdout (`NewInMemoryTransports` hands back decoded messages):
   - the `initialize` result (capability, `instructions`);
   - the exact bytes of `notifications/claude/channel`;
   - a client asking for `2026-07-28` never gets it;
@@ -343,24 +346,24 @@ more.
 
 ## M4 — `cmd` wiring and integration tests
 
-- [ ] `main`: the subcommands `serve`, `channel`, and `version`, with the
-      flags and environment variables from operations.md; exit codes 0, 1,
+- [x] `main`: the subcommands `serve`, `channel`, and `version`, with the
+      settings from operations.md (`serve` flags, `channel` environment); exit codes 0, 1,
       and 2; `slog` to stderr (JSON or text); `version` and `commit` set
       through `-ldflags`. `version` prints the version, commit, and Go
       version.
-- [ ] `serve` startup:
+- [x] `serve` startup:
   - check that `--listen` is a loopback address;
   - bind TCP first (exit 1 if the port is taken);
   - bind the socket;
   - log `router started` with the actual `listen` address (F-3).
-- [ ] `serve` shutdown: `http.Server.Shutdown` with a 5 s limit, close the
+- [x] `serve` shutdown: `http.Server.Shutdown` with a 5 s limit, close the
       listener and the links, remove the socket file, exit 0.
-- [ ] `test/integration` (build tag `integration`):
+- [x] `test/integration` (build tag `integration`):
   - a `TestMain` that builds the binary once into a short temporary directory;
   - helpers that start `serve` with `--listen 127.0.0.1:0` and a short socket
     path;
   - a fake MCP client speaking raw JSON-RPC over the shim's stdin and stdout.
-- [ ] The four scenarios in quality.md: the main path, disconnect, router
+- [x] The four scenarios in quality.md: the main path, disconnect, router
       starting late (plus the variant where it never starts), and duplicate
       ID. The main path runs both processes at `--log-level debug` and checks
       that a unique marker in the content never appears in either process's
@@ -371,14 +374,14 @@ govulncheck, build.
 
 ## M5 — Manual end-to-end check and `v0.1.0`
 
-- [ ] `make build`, then the manual smoke test in quality.md against Claude
+- [x] `make build`, then the manual smoke test in quality.md against Claude
       Code 2.1.287. Use `--name smoke_<uuid>` and a prompt after `--`, as in
-      E1b.
-- [ ] Record the results in `spec/README.md`, and fix the spec wherever
+      E1b. Ran on 2.1.318.
+- [x] Record the results in `spec/README.md`, and fix the spec wherever
       reality differs. Include the startup notice's lines: whether
       `no MCP server configured with that name` shows up in a normal run
       decides what preflight step 5 in operations.md tells operators.
-- [ ] Update the README status line: code present, MVP.
+- [x] Update the README status line: code present, MVP.
 - [ ] The user tags `v0.1.0`.
 
 **Exit:** the smoke test passed and its results are recorded.

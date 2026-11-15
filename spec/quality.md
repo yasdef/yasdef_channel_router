@@ -4,7 +4,7 @@
 
 | Tool | Version | How it's used |
 |---|---|---|
-| Go | 1.26 (`toolchain go1.26.8` in go.mod) | Switched to automatically with `GOTOOLCHAIN=auto`. The local default toolchain (1.23) is older. |
+| Go | 1.26 (`toolchain go1.26.10` in go.mod) | Switched to automatically with `GOTOOLCHAIN=auto`. The local default toolchain (1.23) is older. |
 | golangci-lint | v2.11.4, built into `bin/tools` with the project toolchain | `make lint`, `make fmt`, `make fmt-check`, `make lint-config`. It never uses a copy from `PATH`, because the linter must be built with Go ≥ the module's Go version. |
 | govulncheck | v1.8.0 in `bin/tools` | `make vuln` |
 | Formatters | gofumpt and goimports, run through `golangci-lint fmt` | |
@@ -69,7 +69,7 @@ Each test builds the binary and runs `serve` with a temporary socket path and a 
 This can't be automated: it needs a signed-in Claude Code and confirming the development-channels warning.
 
 1. Start the router. Write a session MCP config with `YASDEF_CHANNEL_ID=smoke_<uuid>`.
-2. `claude --name smoke_<uuid> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel`, then confirm the warning. Expand the startup notice if it's collapsed ("1 more notice hidden") and note its lines, in particular whether `server:yasdef_channel · no MCP server configured with that name` appears; M0 saw it only in a broken run (E-4b).
+2. `claude --name smoke_<uuid> --mcp-config <file> --dangerously-load-development-channels server:yasdef_channel`, then confirm the warning. Expand the startup notice if it's collapsed ("1 more notice hidden") and note its lines, in particular whether `server:yasdef_channel · no MCP server configured with that name` appears (it did in M5's working run).
 3. `GET /v1/channels/smoke_<uuid>/status` returns 200.
 4. POST `{"content":"Reply with the single word pong."}`, then poll the notification until `written`. The session shows `← yasdef_channel: …` and answers by itself.
 5. Record the answers to Q-1 and Q-2, and the startup notice's lines, in spec/README.md.
@@ -83,5 +83,5 @@ This can't be automated: it needs a signed-in Claude Code and confirming the dev
 
 - Every operation in control-api.md is implemented exactly as specified in `openapi.yaml` (repository root).
 - `make ci` is green, with no lint exclusions beyond those already in `.golangci.yml`.
-- The manual smoke test has passed against Claude Code 2.1.287, with its results recorded.
+- The manual smoke test has passed against a current Claude Code (2.1.318 in M5), with its results recorded.
 - Q-1 to Q-3 are answered in spec/README.md, and the spec is updated wherever an answer changes it.

@@ -1,0 +1,115 @@
+// Package link implements the shim ↔ router protocol (channel-shim.md §2):
+// newline-delimited JSON frames over a Unix socket, distinguished by a
+// "type" field.
+package link
+
+import (
+	"encoding/json"
+	"regexp"
+)
+
+// Values of a frame's "type" field.
+const (
+	TypeHello  = "hello"
+	TypeOK     = "ok"
+	TypeError  = "error"
+	TypeNotify = "notify"
+	TypeAck    = "ack"
+)
+
+// Codes carried by an Error frame.
+const (
+	CodeChannelIDInUse   = "channel_id_in_use"
+	CodeInvalidChannelID = "invalid_channel_id"
+)
+
+// Frame is one of Hello, OK, Error, Notify or Ack.
+type Frame interface {
+	frameType() string
+}
+
+// Hello is the shim's first frame on a connection.
+type Hello struct {
+	ChannelID string `json:"channelId"`
+	PID       int    `json:"pid"`
+}
+
+// OK tells the shim its channel is registered.
+type OK struct{}
+
+// Error tells the shim its registration was refused. The router closes the
+// connection after sending it.
+type Error struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// Notify carries one notification to the shim.
+type Notify struct {
+	ID      string `json:"id"`
+	Content string `json:"content"`
+}
+
+// Ack reports the outcome of a Notify. A non-empty Error means the shim
+// failed to write the MCP notification.
+type Ack struct {
+	ID    string `json:"id"`
+	Error string `json:"error,omitempty"`
+}
+
+func (Hello) frameType() string  { return TypeHello }
+func (OK) frameType() string     { return TypeOK }
+func (Error) frameType() string  { return TypeError }
+func (Notify) frameType() string { return TypeNotify }
+func (Ack) frameType() string    { return TypeAck }
+
+// MarshalJSON adds the "type" field.
+func (f Hello) MarshalJSON() ([]byte, error) {
+	type plain Hello // has no MarshalJSON, so this doesn't recurse
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeHello, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (OK) MarshalJSON() ([]byte, error) {
+	return json.Marshal(struct {
+		Type string `json:"type"`
+	}{TypeOK})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Error) MarshalJSON() ([]byte, error) {
+	type plain Error
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeError, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Notify) MarshalJSON() ([]byte, error) {
+	type plain Notify
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeNotify, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Ack) MarshalJSON() ([]byte, error) {
+	type plain Ack
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeAck, plain(f)})
+}
+
+var channelIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// ValidChannelID reports whether id is a valid channel ID. The router and the
+// shim both check it, so the rule lives here.
+func ValidChannelID(id string) bool {
+	return channelIDPattern.MatchString(id)
+}

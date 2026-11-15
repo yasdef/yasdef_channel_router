@@ -18,12 +18,12 @@ The operation names are the `operationId`s in `openapi.yaml`.
 
 - **Base URL:** `http://127.0.0.1:8790`, or whatever `--listen` sets. There's no authentication (decision D-2).
 - **Guards against web pages:**
-  - Requests whose `Host` isn't `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>` get 403 `forbidden_host`. This blocks DNS rebinding.
+  - Requests whose `Host` isn't `localhost:<port>` or a loopback IP literal with the router's port (`127.0.0.0/8`, for example `127.0.0.1:<port>`, or `[::1]:<port>`) get 403 `forbidden_host`. This blocks DNS rebinding: an IP literal can't be rebound. Any loopback IP is accepted because `--listen` may be any loopback address (operations.md).
   - A POST whose `Content-Type` isn't `application/json` gets 415 `unsupported_media_type`. A browser can't send that content type cross-site without asking permission first, which the router never grants.
   - The router sends no CORS headers.
 - **JSON:** responses are `application/json; charset=utf-8`. Request bodies are decoded strictly: unknown fields get 400 `invalid_request`.
 - **Timestamps:** RFC 3339 in UTC with millisecond precision, for example `2026-10-04T14:05:09.123Z`.
-- **Error envelope**, used for every non-2xx response. `code` is stable and meant for programs; `message` is for people.
+- **Error envelope**, used for every non-2xx response of the five operations and of the `Host` check. `code` is stable and meant for programs; `message` is for people. A path or method outside the five operations gets Go's plain-text `404` or `405` instead: no caller relies on it, and a mistyped route still fails visibly.
 
   ```json
   { "error": { "code": "channel_not_found", "message": "channel implementer_… is not connected" } }
@@ -101,7 +101,7 @@ Behaviour:
 | 404 | `channel_not_found` | The channel isn't connected |
 | 413 | `content_too_large` | The body is over 64 KiB |
 | 415 | `unsupported_media_type` | The body isn't `application/json` |
-| 502 | `channel_lost` | Writing to the shim failed; the channel was removed and the notification is `failed` |
+| 502 | `channel_lost` | Writing to the shim failed or didn't finish within the ack timeout (5 s); the channel was removed and the notification is `failed` |
 
 ## getNotificationById: `GET /v1/channels/{channelId}/notifications/{notificationId}`
 
@@ -127,7 +127,7 @@ Records outlive their channel, so the state stays readable after a disconnect.
 | `notification_not_found` | 404 | Unknown, dropped, or belongs to another channel |
 | `content_too_large` | 413 | Request body over 64 KiB |
 | `unsupported_media_type` | 415 | POST body isn't `application/json` |
-| `channel_lost` | 502 | Writing to the shim failed |
+| `channel_lost` | 502 | Writing to the shim failed or timed out |
 | `internal` | 500 | A bug; logged by the router |
 
 ## Examples

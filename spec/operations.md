@@ -13,31 +13,31 @@ The router runs in the foreground. Keep it in its own terminal for the length of
 
 ## Configuration
 
-Invalid values exit with code 2 and a message naming the flag.
+Invalid values exit with code 2 and a message naming the setting.
 
 ### `serve`
 
 | Flag | Default | Notes |
 |---|---|---|
-| `--listen` | `127.0.0.1:8790` | Must be a loopback address (`127.0.0.0/8` or `::1`). |
+| `--listen` | `127.0.0.1:8790` | Must be a loopback IP literal (`127.0.0.0/8` or `::1`) with a port; a host name such as `localhost` is refused, since it could resolve elsewhere. The `Host` guard accepts any loopback IP, so every allowed address is reachable (control-api.md). |
 | `--socket` | `~/.yasdef/channel_router/router.sock` | Its directory is created with mode 0700 if missing. Socket paths are limited to about 104 bytes on macOS. |
-| `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. |
+| `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. It also limits each write to a shim's link: a write that takes longer closes the link (502 `channel_lost`). |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
 | `--log-format` | `json` | `json` or `text` |
 
 ### `channel` (the shim)
 
-| Flag | Environment variable | Default | Notes |
-|---|---|---|---|
-| `--id` | `YASDEF_CHANNEL_ID` | — (required) | `^[A-Za-z0-9_-]{1,128}$`. Missing or invalid: exit 2. |
-| `--socket` | `YASDEF_ROUTER_SOCKET` | `~/.yasdef/channel_router/router.sock` | Must match the router. |
-| `--log-level` | `YASDEF_LOG_LEVEL` | `info` | Logs always go to stderr in JSON. |
+Set through environment variables, in the `env` block of the session's MCP config (channel-shim.md §1.1).
 
-A flag takes precedence over its environment variable. The shim reads environment variables because the MCP config's `env` block is the natural place to set them.
+| Environment variable | Default | Notes |
+|---|---|---|
+| `YASDEF_CHANNEL_ID` | — (required) | `^[A-Za-z0-9_-]{1,128}$`. Missing or invalid: exit 2. |
+| `YASDEF_ROUTER_SOCKET` | `~/.yasdef/channel_router/router.sock` | Must match the router's `--socket`. |
+| `YASDEF_LOG_LEVEL` | `info` | Logs always go to stderr in JSON. |
 
 ## Files
 
-There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale file is removed, and deleted on clean shutdown. Nothing else is written.
+There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at that path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. Nothing else is written.
 
 ## Security model
 
@@ -65,7 +65,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 |---|---|---|
 | 0 | Clean shutdown | stdin closed or signal |
 | 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) |
-| 2 | Invalid flags | Missing or invalid channel ID, invalid flags |
+| 2 | Invalid flags | Missing or invalid channel ID, invalid log level |
 
 A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next write, which a shell shows as 141 (channel-shim.md §1.5).
 
@@ -75,7 +75,7 @@ A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next
 2. **Start the router** in its own terminal: `bin/yasdef-channel-router serve --log-format text`. Leave it running.
 3. **Check it's alive:** `curl -s http://127.0.0.1:8790/healthz` should return `{"status":"ok",…}`. The coordinator should do the same check and stop if it fails.
 4. **After launching the session:** the channel appears in `GET /v1/channels`, and the router logs `channel registered`. If it doesn't appear within a few seconds, check `/mcp` in the session and the router log.
-5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, was seen once in M0, with the right name and a loaded server, in a run whose delivery was broken for another reason (E-4b); what it means isn't known yet. If it appears, check that the name in it is `yasdef_channel`. Whether Claude Code accepted an event shows in the session transcript (the `enqueue` entry, see Troubleshooting).
+5. **Claude Code side:** the startup notice must name `server:yasdef_channel`. It's often collapsed behind "1 more notice hidden". "blocked by org policy" means channels are disabled for the account. A second line, `server:yasdef_channel · no MCP server configured with that name`, also appears in working runs (M5, Claude Code 2.1.318) and doesn't indicate a fault; just check that the name in it is `yasdef_channel`. Whether Claude Code accepted an event shows in the session transcript (the `enqueue` entry, see Troubleshooting).
 
 ## Troubleshooting
 

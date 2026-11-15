@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"error\",\"code\":\"channel_id_in_use\",\"message\":\"taken\"}\n")

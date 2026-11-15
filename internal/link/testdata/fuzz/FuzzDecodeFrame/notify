@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("{\"type\":\"notify\",\"id\":\"5f3a\",\"content\":\"line 1\\nline 2 \\u003c\\u00e9\\ud83d\\ude00\"}\n")

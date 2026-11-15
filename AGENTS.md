@@ -13,7 +13,8 @@ spec document before changing behaviour.** If a change has to differ from the
 spec, update the spec in the same change and say why. Silent drift between
 spec and code is a defect.
 
-Status: specification stage (spec v0.2, deliberately minimal). **Work follows
+Status: MVP code present (spec v0.2, deliberately minimal), smoke-tested in
+M5. **Work follows
 `spec/implementation_plan.md`:** take the first unchecked task of the current
 milestone, and tick its checkbox in the same change that completes it. Don't
 start a milestone before its dependencies' exit criteria hold. Code follows
