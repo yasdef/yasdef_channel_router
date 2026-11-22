@@ -2,6 +2,8 @@
 
 Each proposal records the problem, the evidence and the proposed changes. Its status distinguishes open questions from choices the user has adopted. Adopted decisions are recorded in [README.md](README.md).
 
+When a proposal moves into design, copy the [feature design template](feature_design/TEMPLATE.md) to `feature_design/p-N-short-title.md` and link it from the proposal entry. Each design covers one proposal. Deferred proposals stay in this register until work on them resumes.
+
 ## P-1: ship the shim as an approved plugin channel (no development-channels warning)
 
 - **Status:** proposed 2026-11-13, deferred. Raised in `review42_experiments` while planning a hidden reviewer (after E2b). Until it's adopted, sessions that use the channel stay interactive, with a person to confirm the warning.
@@ -33,7 +35,7 @@ Each proposal records the problem, the evidence and the proposed changes. Its st
 
 ## P-2: report the Claude session's state with the channel
 
-- **Status:** proposed 2026-11-14 by the user, not yet decided. It brings back, in simpler form, the best-effort session status of spec v0.1 (commit `117b0a0`), which v0.2 removed ("Changes from v0.1" in README.md).
+- **Status:** proposed 2026-11-14 by the user, in design since 2026-11-22: [feature design](feature_design/p-2-session-state.md), awaiting review. On 2026-11-22 the user chose matching by the shim's parent PID only, replacing matching by session ID and name. It brings back, in simpler form, the best-effort session status of spec v0.1 (commit `117b0a0`), which v0.2 removed ("Changes from v0.1" in README.md).
 - **Scope:** the session's **state only**: what `claude agents --json` reports about the session behind a channel. Not results, and not whether the session's work is finished.
 - **Problem:** to know whether a session is `busy`, `idle` or `waiting`, every coordinator runs `claude agents --json` itself, about once a second, and matches the entry to its session on its own. The `review42_experiments` coordinators do this for every run (E1b, E2, E2b). A Go coordinator, for example in yasdef-cli, would have to do it again. The router already knows each channel. It can answer for the session too, from one cached call shared by all callers.
 - **What `claude agents --json` reports** (Claude Code 2.1.323, observed in E1b, E2 and E2b):
@@ -47,7 +49,7 @@ Each proposal records the problem, the evidence and the proposed changes. Its st
     ```json
     "session": { "pid": 92900, "sessionId": "e4c130d6-…", "name": "reviewer_…", "kind": "interactive",
                  "status": "idle", "state": null, "waitingFor": null, "startedAt": "2026-11-13T09:27:38.876Z" },
-    "sessionResolution": { "resolvedBy": "sessionId", "observedAt": "2026-11-13T09:27:48.030Z", "error": null }
+    "sessionResolution": { "resolvedBy": "pid", "observedAt": "2026-11-13T09:27:48.030Z", "error": null }
     ```
 
     - For a matched session the API always includes all eight `session` fields shown above. If the CLI entry omits a key, its API field is `null`. For example, a newly started session listed without `status` has `session.status: null` and `sessionResolution.error: null`. Unknown status and state strings are passed through (invariant 3).
@@ -56,10 +58,9 @@ Each proposal records the problem, the evidence and the proposed changes. Its st
   - `GET /v1/channels` lists connected channels. Session details are available through each channel's `/status` and `/events` endpoints.
   - **Subscription.** `GET /v1/channels/{channelId}/events` opens a Server-Sent Events (SSE) stream with content type `text/event-stream`. Each event's `data` contains a JSON object with the same `session` and `sessionResolution` fields as the one-shot `/status` response. The first event carries the current snapshot. Subsequent events report changes in session details or the lookup result. A newer `observedAt` alone does not trigger an update. Both endpoints share the same observations. A transition between CLI samples can go unseen.
   - **Reconnect.** Each new connection starts with the latest snapshot and streams changes observed from that point onward. Events missed during a disconnect are not replayed.
-  - **Slow subscribers.** Each subscriber is responsible for keeping up. If its queue fills, the router closes that stream and continues serving the others. The subscriber can reconnect for the latest snapshot.
-  - **Lookup inputs.** At registration the shim supplies the Claude Code session ID, the session name, or both. The router keeps these with the channel, so the coordinator only needs the channel ID to request status. The proposed source for the session ID is the shim's `CLAUDE_CODE_SESSION_ID`.
-  - **Matching.** Use one snapshot from `claude agents --json`. An exact ID match resolves the session immediately (`resolvedBy: "sessionId"`), even if the name differs or is shared. If the ID is absent or has no match, compare the supplied name. Exactly one entry with that name resolves the session (`resolvedBy: "name"`).
-  - **Unresolved lookup.** Return `session: null` and `sessionResolution.resolvedBy: "none"`. Set `sessionResolution.error` to `ambiguous_name` if the name lookup found two or more exact matches, or `no_matching_session` if none of the supplied values matched. If the CLI lookup fails, use `claude_cli_not_found`, `claude_cli_failed`, `claude_cli_timeout` or `unparseable_output` as the reason.
+  - **Lookup input.** At registration the shim sends its parent PID (`ppid`). The router keeps it with the channel, so the coordinator only needs the channel ID to request status.
+  - **Matching.** For `/status` and SSE, match `ppid` against `pid` in the current `claude agents --json` snapshot and return that entry's current `sessionId` with its other fields (`resolvedBy: "pid"`). There is no fallback to the session ID or name: the shim's startup ID goes stale after `/clear` and `/resume`, and a name can belong to another session (evidence in the design).
+  - **Unresolved lookup.** Return `session: null` and `sessionResolution.resolvedBy: "none"`. Set `sessionResolution.error` to `no_matching_session` if the snapshot succeeded and no entry has that PID. If the CLI lookup fails, use `claude_cli_not_found`, `claude_cli_failed`, `claude_cli_timeout` or `unparseable_output` as the reason.
   - **Freshness:** while there are subscribers, the resolver polls `claude agents --json` for all of them together. With no subscribers it refreshes on demand for `/status`. In both cases results are cached for 1 s, calls start at most once per second, only one call runs at a time, and a call times out after 5 s.
   - **Configuration:** `serve --claude-bin` (default `claude` from `PATH`). This matters when the router doesn't run from a login shell.
 - **Not part of it:**
@@ -68,16 +69,15 @@ Each proposal records the problem, the evidence and the proposed changes. Its st
   - holding notifications until the session is idle;
   - sessions without a channel, such as the forks of `review42_experiments` E2b: callers still read those from `claude agents --json`.
 - **Open questions:**
-  - Verify the ID exposed to the shim against the CLI entry on fresh and resumed sessions, including background sessions. Which CLI field identifies the same session when a background entry exposes a short `id`?
-  - How does the launcher pass the session name to the shim when `--name` differs from the channel ID?
+  - `--bg` is unverified: does the shim's parent PID equal the background entry's `pid`? The daemon probe is a separate check (B-1 in the [design](feature_design/p-2-session-state.md#unverified-with-a-separate-check)).
 - **If adopted, the spec changes:**
   - README.md: FR-3, a new decision D-n, and the out-of-scope item "Claude session status … in `requestStatusByChannelId`" moves into scope;
   - control-api.md and openapi.yaml: the two status fields, the error reasons, and the subscription contract;
   - architecture.md: the session resolver and an `internal/session` package;
-  - channel-shim.md §2: `hello` carries the session ID, session name, or both;
+  - channel-shim.md §2: `hello` carries `ppid`;
   - operations.md: `--claude-bin`, and troubleshooting for `claude_cli_not_found`;
-  - quality.md: resolver tests with a fake `claude` covering ID alone, name alone, ID taking precedence even with duplicate names, an unmatched ID followed by a name match, neither value matching, and duplicate names with an absent or unmatched ID.
-  - quality.md: subscription tests for the initial snapshot, observed changes including lookup failure and recovery, shared polling across subscribers, isolating a slow subscriber, and reconnection after several changes (latest snapshot first, no replay).
+  - quality.md: resolver tests covering a PID match, no matching PID, same-name entries, and `/clear` in A followed by `--resume S1` in B (A's channel reports A's PID and new session ID).
+  - quality.md: subscription tests for the initial snapshot, observed changes including lookup failure and recovery, shared polling across subscribers, and reconnection after several changes (latest snapshot first, no replay).
 
 ## P-3: the coordinator's building blocks in the router, in Go
 

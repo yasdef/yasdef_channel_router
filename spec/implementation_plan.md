@@ -1,13 +1,16 @@
-# Implementation plan — yasdef_channel_router MVP
+# Implementation plan — yasdef_channel_router
 
-Part of the spec. Implements spec v0.2 (the other documents in `spec/`) and
-the contract in `openapi.yaml` at the repository root. The order is
-risk-first. Milestone 0 checks the parts that depend on Claude Code's
-behaviour before any polished code is written; everything after it is
-ordinary Go that we control.
+Milestones M0–M6 cover the [v0.2 MVP](README.md), its
+[HTTP contract](../openapi.yaml) and its first consumer. Milestone 0
+checked the assumptions about Claude Code before implementation began.
+Later milestones draw on the designs for individual proposals.
 
 ## How to use this plan
 
+- Once a feature design is agreed, add its implementation and verification
+  tasks here in dependency order. Link the milestone to the design, add any
+  new milestone to the table below, and use the design's acceptance scenarios
+  to define the exit criteria.
 - Work on the first unchecked task of the current milestone. Tick its checkbox
   in the same change that completes it.
 - A milestone is done when its exit criteria hold. Each milestone ends with
