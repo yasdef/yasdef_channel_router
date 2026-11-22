@@ -15,6 +15,7 @@
 | [operations.md](operations.md) | Configuration, files, security, logging, running, preflight checklist, troubleshooting |
 | [quality.md](quality.md) | Test strategy, quality gates, linting, definition of done |
 | [implementation_plan.md](implementation_plan.md) | Milestones M0–M6 with tasks and exit criteria; the order in which the spec gets built |
+| [proposals.md](proposals.md) | Proposals beyond the MVP, selected PoC requirements and open design questions |
 
 The machine-readable API contract (OpenAPI 3.1) is a project artifact rather than part of the spec. It lives at the repository root: [../openapi.yaml](../openapi.yaml).
 
@@ -51,12 +52,13 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 - The control API operations `getHealth`, `getAllChannels`, `requestStatusByChannelId`, `notifyChannelByChannelId`, and `getNotificationById`.
 - Runs on macOS and Linux.
 
+**Selected for the coordinator PoC after the MVP:** client subcommands for managing Claude Code sessions (D-12). The PoC must be able to resume a completed conversation by its Claude Code session ID and to launch a new session with a caller-selected model.
+
 **Out of scope for now (later candidates):**
 - Two-way channels (a reply tool) and permission relay.
 - Keeping state across router restarts.
 - Access from other machines, TLS, multiple users, an auth token.
 - A metrics endpoint and an event stream (SSE).
-- A `ctl` client subcommand.
 - Windows (named pipes).
 - Claude Code's allowlisted `--channels` mode.
 - Claude session status (busy/idle) from `claude agents --json` in `requestStatusByChannelId`.
@@ -119,6 +121,8 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | D-9 | Libraries: standard `flag` with subcommands, `log/slog`, and testify for tests. `go.uber.org/goleak` is allowed in tests but not required. | Few dependencies. |
 | D-10 | Module path `github.com/yasdef/yasdef_channel_router`, the yasdef GitHub organization (like `yasdef-cli`). | Confirmed by the user on 2026-10-04. The remote repository will be created later under that path; until then all work is local, with nothing to push. |
 | D-11 | Go 1.26 with toolchain go1.26.10. golangci-lint v2.11.4 and govulncheck v1.8.0 are pinned and built with that toolchain. | Go 1.25 is out of support since Go 1.27. golangci-lint must be built with a Go version at least as new as the module's. Raised from go1.26.8 on 2026-11-02 (M4): govulncheck reported standard-library vulnerabilities reachable from the router (net/http, crypto/tls, crypto/x509, mime/multipart), fixed in go1.26.9 and go1.26.10. |
+| D-12 | The coordinator PoC uses client subcommands of the existing binary (P-3). For each participant the coordinator can resume a completed session by ID or start a new session with its own model. Reading and executing scenario files is a separate proposal (P-5). | A finished implementer can continue with its earlier context alongside a fresh reviewer. The caller can compose the commands directly. |
+| D-13 | The PoC includes all three router lifecycle commands from P-4. `serve --detach` confirms startup, `status` reports the running instance, and `stop` waits for graceful shutdown. File logging is opt-in via `--log-file <path>`. | An operator can close the launching terminal and manage that router from another terminal. An ordinary run leaves no log file to maintain. |
 
 ## Open questions to verify
 

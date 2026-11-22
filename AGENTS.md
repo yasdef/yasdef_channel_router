@@ -7,7 +7,7 @@ spawns as a stdio MCP channel server. The router and the shim are one binary
 (`serve` and `channel`).
 
 The specification is the design of record: `spec/README.md` (requirements,
-decisions D-1 to D-11, open questions Q-1 to Q-3) and the documents it links.
+decisions D-1 to D-13, open questions Q-1 to Q-3) and the documents it links.
 The API contract is `openapi.yaml` at the repository root. **Read the relevant
 spec document before changing behaviour.** If a change has to differ from the
 spec, update the spec in the same change and say why. Silent drift between

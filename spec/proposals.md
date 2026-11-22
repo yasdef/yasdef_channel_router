@@ -1,6 +1,6 @@
 # Proposals
 
-Ideas that aren't decided yet. Each one records the problem, what was found, and what adopting it would change in the spec. A proposal becomes a decision (D-n in [README.md](README.md)) only when the user adopts it.
+Each proposal records the problem, the evidence and the proposed changes. Its status distinguishes open questions from choices the user has adopted. Adopted decisions are recorded in [README.md](README.md).
 
 ## P-1: ship the shim as an approved plugin channel (no development-channels warning)
 
@@ -42,19 +42,25 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
   - A just-started session was once listed without `status`.
   - One call takes 0.15–0.5 s. The command's help calls it "for scripting", but its fields aren't documented.
 - **Proposal:**
-  - **API:** `requestStatusByChannelId` gains two fields. The change is additive, as invariant 7 prefers, and the HTTP status stays 200 even when the session can't be resolved:
+  - Every 200 response from `GET /v1/channels/{channelId}/status` includes `session` and `sessionResolution`. The same response gives the coordinator either the observed session state or the reason lookup failed. A disconnected channel still returns 404.
 
     ```json
     "session": { "pid": 92900, "sessionId": "e4c130d6-…", "name": "reviewer_…", "kind": "interactive",
                  "status": "idle", "state": null, "waitingFor": null, "startedAt": "2026-11-13T09:27:38.876Z" },
-    "sessionResolution": { "resolvedBy": "pid", "observedAt": "2026-11-13T09:27:48.030Z", "error": null }
+    "sessionResolution": { "resolvedBy": "sessionId", "observedAt": "2026-11-13T09:27:48.030Z", "error": null }
     ```
 
-    - Fields are copied from the matching entry as observed. Unknown values are passed through. A missing field is `null`, never guessed (invariant 3).
+    - For a matched session the API always includes all eight `session` fields shown above. If the CLI entry omits a key, its API field is `null`. For example, a newly started session listed without `status` has `session.status: null` and `sessionResolution.error: null`. Unknown status and state strings are passed through (invariant 3).
     - `startedAt` is converted to the API's RFC 3339 format.
     - `observedAt` says when the `claude agents --json` call ran.
-  - **Matching:** first, an entry whose `pid` is the shim's parent PID (`resolvedBy: "pid"`). Otherwise, an interactive entry whose `name` equals the channel ID (`resolvedBy: "name"`), which is the recommended naming. Otherwise `resolvedBy: "none"`, `session: null`, and an `error` reason: `no_matching_session`, `claude_cli_not_found`, `claude_cli_failed`, `claude_cli_timeout` or `unparseable_output`. The shim reports its parent PID in `hello` (`"ppid": …`).
-  - **Freshness:** a session resolver in the router calls `claude agents --json` at most once per second. Results are cached for 1 s, only one call runs at a time, and a call times out after 5 s, as in v0.1.
+  - `GET /v1/channels` lists connected channels. Session details are available through each channel's `/status` and `/events` endpoints.
+  - **Subscription.** `GET /v1/channels/{channelId}/events` opens a Server-Sent Events (SSE) stream with content type `text/event-stream`. Each event's `data` contains a JSON object with the same `session` and `sessionResolution` fields as the one-shot `/status` response. The first event carries the current snapshot. Subsequent events report changes in session details or the lookup result. A newer `observedAt` alone does not trigger an update. Both endpoints share the same observations. A transition between CLI samples can go unseen.
+  - **Reconnect.** Each new connection starts with the latest snapshot and streams changes observed from that point onward. Events missed during a disconnect are not replayed.
+  - **Slow subscribers.** Each subscriber is responsible for keeping up. If its queue fills, the router closes that stream and continues serving the others. The subscriber can reconnect for the latest snapshot.
+  - **Lookup inputs.** At registration the shim supplies the Claude Code session ID, the session name, or both. The router keeps these with the channel, so the coordinator only needs the channel ID to request status. The proposed source for the session ID is the shim's `CLAUDE_CODE_SESSION_ID`.
+  - **Matching.** Use one snapshot from `claude agents --json`. An exact ID match resolves the session immediately (`resolvedBy: "sessionId"`), even if the name differs or is shared. If the ID is absent or has no match, compare the supplied name. Exactly one entry with that name resolves the session (`resolvedBy: "name"`).
+  - **Unresolved lookup.** Return `session: null` and `sessionResolution.resolvedBy: "none"`. Set `sessionResolution.error` to `ambiguous_name` if the name lookup found two or more exact matches, or `no_matching_session` if none of the supplied values matched. If the CLI lookup fails, use `claude_cli_not_found`, `claude_cli_failed`, `claude_cli_timeout` or `unparseable_output` as the reason.
+  - **Freshness:** while there are subscribers, the resolver polls `claude agents --json` for all of them together. With no subscribers it refreshes on demand for `/status`. In both cases results are cached for 1 s, calls start at most once per second, only one call runs at a time, and a call times out after 5 s.
   - **Configuration:** `serve --claude-bin` (default `claude` from `PATH`). This matters when the router doesn't run from a login shell.
 - **Not part of it:**
   - deciding that a session's work is done;
@@ -62,22 +68,27 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
   - holding notifications until the session is idle;
   - sessions without a channel, such as the forks of `review42_experiments` E2b: callers still read those from `claude agents --json`.
 - **Open questions:**
-  - Is the shim's parent process the Claude Code session process, for interactive and background sessions alike? That's needed for `resolvedBy: "pid"`. Check `ps -o ppid= -p <shimPid>` against the session's `pid` in the next run.
-  - Should `getAllChannels` offer the same, behind a query parameter as in v0.1 (`includeSession`)?
-  - Which fields of `claude agents --json` should the API treat as its contract, given that the format isn't documented?
+  - Verify the ID exposed to the shim against the CLI entry on fresh and resumed sessions, including background sessions. Which CLI field identifies the same session when a background entry exposes a short `id`?
+  - How does the launcher pass the session name to the shim when `--name` differs from the channel ID?
 - **If adopted, the spec changes:**
   - README.md: FR-3, a new decision D-n, and the out-of-scope item "Claude session status … in `requestStatusByChannelId`" moves into scope;
-  - control-api.md and openapi.yaml: the two new fields and the error reasons;
+  - control-api.md and openapi.yaml: the two status fields, the error reasons, and the subscription contract;
   - architecture.md: the session resolver and an `internal/session` package;
-  - channel-shim.md §2: `hello` gains `ppid`;
+  - channel-shim.md §2: `hello` carries the session ID, session name, or both;
   - operations.md: `--claude-bin`, and troubleshooting for `claude_cli_not_found`;
-  - quality.md: resolver tests with a fake `claude` script.
+  - quality.md: resolver tests with a fake `claude` covering ID alone, name alone, ID taking precedence even with duplicate names, an unmatched ID followed by a name match, neither value matching, and duplicate names with an absent or unmatched ID.
+  - quality.md: subscription tests for the initial snapshot, observed changes including lookup failure and recovery, shared polling across subscribers, isolating a slow subscriber, and reconnection after several changes (latest snapshot first, no replay).
 
 ## P-3: the coordinator's building blocks in the router, in Go
 
-- **Status:** proposed 2026-11-15 by the user, not yet decided. It builds on P-2: the session lookup is shared.
-- **Idea:** the router binary also provides the generic building blocks of a coordinator. `review42_experiments` wrote them in Python for E1b–E2c (`run_experiment.py`, `run_e1b.py`, `run_e2.py`, `run_e2b.py`, `run_e2c.py`). A coordinator in any language, a shell script, yasdef-cli or overmind could then use them from one tool instead of writing them again.
+- **Status:** proposed 2026-11-15. On 2026-11-20 the user selected client subcommands of the existing Go binary for the coordinator PoC (D-12). Session observation for connected channels builds on P-2.
+- **Idea:** the router binary also provides the generic building blocks of a coordinator. `review42_experiments` wrote them in Python for E1b–E2d (`run_experiment.py`, `run_e1b.py`, `run_e2.py`, `run_e2b.py`, `run_e2c.py`, `run_e2d.py`). A coordinator in any language, a shell script, yasdef-cli or overmind could then use them from one tool instead of writing them again.
+- **Required in the PoC.** The coordinator chooses how to launch each participant independently.
+  - Start a new conversation with a caller-selected model, for example `session start --model <model>`. The launcher passes that role's model alias or full model ID to `claude --model <model>` for both visible and background launches.
+  - Reopen a prior conversation after its process has ended, for example `session resume <session-id>`. The launcher runs `claude --resume <session-id>` in the participant's workspace. Success means continuing the specified Claude Code session ID with its history available. A missing conversation or a launch that produces a copy must be reported as a failed resume. Creating a fork remains a separate operation.
+- **PoC acceptance.** Close an implementer session after recording its session ID and a marker in its conversation. Using the client commands, resume that ID and start a fresh reviewer with an explicitly selected model. Verify the implementer's original session ID and ask it to recall the marker. Check the reviewer's model in Claude Code's session UI. Also check that an unknown resume ID produces an error. This exercise can run before the scenario runner in P-5 exists.
 - **The Python code is the source of process knowledge.** It shows what works, and what each step has to watch out for. The results recorded in `review42_experiments/TODO.md` are the evidence.
+- **Where to look for tests: `review42_experiments/simulations/`.** It holds simulated runs of the Python coordinators: `sim_e2.py` (E1b, E2 and the E1 command line), `sim_e2b.py`, `sim_e2c.py` and `sim_e2d.py`. Each one replaces `claude` with a fake (`--version`, `stop`, and a scripted sequence of `claude agents --json` answers), starts a fake router over HTTP and, for E2c and E2d, a fake `ps`. It runs the coordinator's `main` and checks the order of timeline events, the POSTed prompts and the cleanup. The scenarios they script (a session that moves busy → idle, forks that appear, block, finish or disappear, a router that answers `sent` then `written`) are the test cases the Go building blocks need too. How to run them: `review42_experiments/README.md`, section "Simulated runs".
 - **The building blocks, with their Python reference and what the runs taught.** All Python references are in `review42_experiments`.
   - **Start a visible session.**
     - What it does: opens a Terminal window that runs `cd <dir> && exec [/usr/bin/env K=V…] claude --model <m> [flags…] -- "<prompt>"`.
@@ -88,13 +99,13 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
       - Settings for one session go through `env`, for example `CLAUDE_CODE_ENABLE_TODO_TOOLS=1`.
       - macOS asks once whether the launching app may control Terminal.
   - **Start a background session.**
-    - What it does: `claude --bg [--resume <id> --fork-session] --name <n> --permission-mode auto -- "<prompt>"`, then reads `backgrounded · <id> · <name>` from the output.
+    - The fresh launch uses `claude --bg --model <model> --name <n> --permission-mode auto -- "<prompt>"`. For a fork the experiments also pass `--resume <session-id> --fork-session`. The short background ID printed at launch is used by `claude stop`. Resuming a finished conversation uses the saved Claude Code session ID.
     - Python: none yet. In E2b and E2c the reviewer started forks through Bash, following the `fork-tasks` skill.
     - Lessons:
       - No window and no warning, so also no channel until P-1.
       - The first call also starts Claude Code's background service and took 7.8 s; later calls took 3–7 s.
   - **Find the session in `claude agents`.**
-    - What it does: one `claude agents --json` call per tick, shared by every watcher. A new interactive session is matched by `kind`, `name`, `cwd` and `startedAt` ≥ the launch time, then followed by `pid`. Three missed polls in a row mean the session has exited.
+    - The Python watcher shares one `claude agents --json` call per tick. It finds a new interactive session by `kind`, `name`, `cwd` and `startedAt` ≥ the launch time, then follows its `pid`. It treated three missed polls as an exit. In E2d the process disappeared from the listing when the conversation continued in a background session, so a missing entry alone cannot establish an exit.
     - Python: `run_e1b.py` `list_agents` and `SessionWatcher` (`poll`, `_find`); `run_e2.py` `Fleet`.
     - Lessons:
       - A call takes 0.15–0.5 s.
@@ -113,7 +124,7 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
   - **Push a prompt and confirm `written`.**
     - What it does: channel status 200, then one POST, then polls the notification until `written` or `failed`. Never resends.
     - Python: `run_e1b.py` `deliver_prompt` (and `router_call`, which turns proxies off).
-    - Lessons: inside the router this becomes an internal call instead of HTTP. `written` is as far as anything can be observed (invariant 3).
+    - The client subcommand sends one HTTP POST to the running daemon and polls the returned notification ID. `written` means the shim wrote the event to Claude Code's input (invariant 3).
   - **Watch forks by `state`.**
     - What it does: logs every new entry in the workspace after the run starts, its `state` changes, and when it disappears. Forks are recognized by a name pattern. It warns when one turns `blocked`.
     - Python: `run_e2.py` `Fleet._track_others`; `run_e2b.py` `ForkFleet`; `run_e2c.py` `SkillForkFleet`.
@@ -136,36 +147,27 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
   - **Check the shim's parent process.**
     - What it does: compares the shim's parent PID with the session's `pid`.
     - Python: `run_e2c.py` `check_shim_parent`.
-    - Lessons: this answers P-2's open question.
-- **Possible shapes:**
-  1. **Client subcommands of the same binary** (D-1), for example `yasdef-channel-router session start|wait|list|stop`, `notify --wait-written` and `watch`. They talk to the running router over HTTP and to `claude` directly. A coordinator (a shell script, yasdef-cli, overmind, Python) combines them. This adds no new attack surface to the daemon. The out-of-scope "`ctl` client subcommand" grows into this.
-  2. **A run file:** `yasdef-channel-router run <scenario>` carries out a declarative scenario (launch, wait, notify, observe, stop) with the building blocks above, and writes the timeline. E1b–E2c would become scenario files holding their prompts, with no code per experiment.
-  3. **Server-side:** the daemon itself starts and tracks sessions behind new HTTP endpoints. It's the most convenient for callers, but any local process could then start Claude sessions in `--permission-mode auto` through the API. The current security model (D-2, NFR-1) doesn't cover that.
-
-  Claude's recommendation: shape 1 first, shape 2 on top of it, and not shape 3.
+    - Lessons: E2c confirmed the parent PID matched the interactive reviewer's PID.
+- **Selected interface (option 1).** The caller composes client subcommands of `yasdef-channel-router`, for example `session start|resume|wait|list|stop`, `notify --wait-written` and `watch`. They invoke `claude` locally for session lifecycle and use the daemon's HTTP API for channels. P-2 supplies status and SSE observations for connected channels. Forks without a channel are observed through `claude agents --json`. The caller retains control of prompts and step order. P-5 covers reading and executing that sequence from a file.
 - **Not part of it:**
   - deciding that work is done, or reading results: state only, as in P-2;
   - each experiment's prompts and order of steps, which stay with whoever runs a scenario;
   - the protocol inside the sessions (the `fork-tasks` skill).
 - **Open questions:**
   - **Linux:** visible sessions use Terminal.app and osascript, which exist only on macOS. Background sessions work on both. Support visible sessions on macOS only at first?
-  - **Run-file format,** for shape 2: JSON (standard library) or YAML (a new dependency, which needs approval).
-  - **Where scenarios and prompts live:** in this repository as examples, or with the projects that use them.
   - **Acceptance:** the Go building blocks reproduce the E1b, E2b and E2c timelines (the same events in the same order). Then the Python scripts retire.
-  - **Scope:** today the router's purpose is transport: pushing prompts into running sessions. This would also make it the toolkit for launching and watching sessions. The alternative considered was putting the building blocks into yasdef-cli (Go, which has an `orchestrate` proof of concept) and keeping the router to transport only. The user prefers the router.
-- **If adopted, the spec changes:**
-  - README.md: purpose and scope (launching and watching sessions), the glossary (session, fork, scenario, timeline), new FRs, a decision D-n, and the out-of-scope item "`ctl` client subcommand" moves into scope;
+- **Spec work for implementation:**
+  - README.md: expand the glossary and functional requirements for the client commands selected in D-12;
   - architecture.md: packages such as `internal/session` (P-2's lookup, launching, watching) and `internal/coordinator` (waits, observation, timeline), plus new subcommands in `cmd/`;
   - operations.md: the subcommands, macOS's Terminal automation permission, the `claude` path;
-  - quality.md: tests with a fake `claude` and a fake `osascript`, as the Python scratch tests did;
+  - quality.md: tests with a fake `claude` and a fake `osascript`, ported from `review42_experiments/simulations/`;
   - implementation_plan.md: new milestones, M7 onwards;
-  - AGENTS.md: the package layout;
-  - control-api.md and openapi.yaml: only for shape 3.
+  - AGENTS.md: the package layout.
 
 ## P-4: a detached mode for the router (`serve --detach`)
 
-- **Status:** proposed 2026-11-15 by the user, not yet decided.
-- **Need:** start the router from a terminal (later, with P-3, together with a coordinator run), then close that terminal or keep using it. The operator still starts the router by hand. Starting at login was considered and isn't wanted: no launchd or systemd service.
+- **Status.** Accepted for the PoC on 2026-11-22 (D-13). All three operator commands are required: `serve --detach`, `status` and `stop`.
+- **Need:** start the router from a terminal (later, with P-5, together with a scenario run), then close that terminal or keep using it. The operator still starts the router by hand. Starting at login was considered and isn't wanted: no launchd or systemd service.
 - **Today, without a code change** (checked against the code, not tested):
   - **Why it works:** `serve` handles only SIGINT and SIGTERM, with a graceful shutdown (`signal.NotifyContext`, `cmd/yasdef-channel-router/serve.go:45`). It doesn't handle SIGHUP, the signal a closing terminal sends. A process started under `nohup` begins with SIGHUP ignored, and Go keeps that ignore for every signal the program doesn't `Notify`. So the router survives the terminal closing.
   - **Recipe (zsh):** `nohup bin/yasdef-channel-router serve --log-format text > bin/router.log 2>&1 < /dev/null &!`. In bash, end with `& disown`.
@@ -178,29 +180,31 @@ Ideas that aren't decided yet. Each one records the problem, what was found, and
     - the log goes wherever the operator points it.
 - **Proposal:**
   - **`serve --detach`:**
-    - The process starts itself again as a child in a new session (`os/exec` with `SysProcAttr.Setsid`; Go can't `fork` without `exec`). The child gets the same flags without `--detach`, stdin from `/dev/null`, and stdout and stderr written to a log file.
-    - The log file is `--log-file`, by default `~/.yasdef/channel_router/router.log`, mode 0600.
-    - The parent waits, with a timeout, until the child's `/healthz` answers. Then it prints the child's PID, the listen address and the log path, and exits 0.
-    - If the child fails, for example the port is in use or a flag is invalid, the parent prints the reason from the log and exits with the child's exit code.
+    - The process starts itself again as a child in a new session (`os/exec` with `SysProcAttr.Setsid`). The child receives the same flags without `--detach`. By default its standard streams go to `/dev/null`.
+    - **Log policy.** Detached runs create a log only when the operator passes `--log-file <path>`. The child appends to that file, creating it with mode 0600 if needed. The operator owns retention and can archive, truncate or delete it after stopping the router. The router never reads it to recover state. The usual rule against logging prompt content applies.
+    - The parent passes a private startup pipe to the child. Once its HTTP and Unix listeners are bound, the child reports its actual HTTP address (including the port assigned for `--listen 127.0.0.1:0`). The parent checks `/healthz` on that address within the startup deadline, then reports the child PID, address and any configured log path and exits 0. A healthy older router on the requested port cannot satisfy the child's startup handshake.
+    - A bind failure or early child exit makes the launch fail. The parent prints the child's startup error from the pipe to the invoking terminal, even with file logging off. If the pipe closes before an error arrives, it reports the exit status. On timeout it cleans up its own child before returning.
   - **`yasdef-channel-router stop`:**
-    - Sends SIGTERM to the router, then waits, with a timeout, until `/healthz` stops answering and the socket is gone.
+    - Request a graceful shutdown and wait, with a timeout, for the targeted daemon to finish HTTP and shim-link cleanup. This stops the router service. Claude Code sessions have their own lifecycle (`session stop` in P-3).
     - Exit codes: 0 stopped, 1 not running, 2 timed out or invalid flags.
-    - It finds the router through a PID file (`~/.yasdef/channel_router/router.pid`, mode 0600, written by the detached child and removed on a clean shutdown), or through a PID that `/healthz` reports.
-  - **Optional `yasdef-channel-router status`:** `/healthz` plus the PID.
+    - The proposed implementation uses a separate local management socket (0600 in the router's private directory). Send the request to the live daemon and receive completion on that same connection after cleanup. An early EOF or timeout reports an unconfirmed stop. A stale PID file cannot cause the CLI to signal a different process.
+  - **`yasdef-channel-router status`.** Report whether the router is running. For a live router, report its PID and actual HTTP address through the management socket, plus its log path when configured. Coordinators continue to use `/healthz` for liveness.
 - **Not part of it:** starting at login and restarting after a crash (launchd, systemd).
-- **Relation to P-3:** a coordinator run (`run <scenario> --detach`) would detach the same way, with its timeline as the log.
-- **Open questions:**
-  - **How `stop` finds the router:** a PID file or the PID in `/healthz` (`{"status":"ok", "pid": …}`)? A PID file can go stale after a crash, and the PID may then belong to another process. `/healthz` works only while the router answers.
-  - **The log file:** append or truncate at start? Any size limit? The router doesn't rotate its log.
-  - **Is `stop` needed at all,** or is a documented `kill`/`pkill` enough?
-  - **Where the log goes:** next to the socket in `~/.yasdef/channel_router` (mode 0700), or elsewhere?
-- **If adopted, the spec changes:**
-  - README.md: a decision D-n, and D-1's list of subcommands (`stop`, perhaps `status`);
+- **Relation to P-5:** a future scenario run (`run <scenario> --detach`) could detach the same way, with its timeline as the log.
+- **PoC acceptance.** After the launching terminal closes, `status` reports the PID and HTTP address returned by `serve --detach`, and the daemon answers on that address. A second launch on the same port or shim socket reports the conflict while the first daemon remains available. A default start/stop cycle leaves no log file. With `--log-file`, restarting with the same path appends to the existing log. With a P-2 SSE subscriber connected, `stop` completes the existing shutdown sequence and removes the shim socket. A subsequent `status` reports that the router is stopped.
+- **Spec work for implementation:**
   - operations.md:
     - the `--detach` and `--log-file` flags;
-    - Files: the log file and the PID file next to the socket (today it says "Nothing else is written");
-    - exit codes for `stop`;
+    - Files: the log and any management socket, their permissions and cleanup;
+    - output and exit codes for `serve --detach`, `status` and `stop`;
     - a "Run detached" section;
-  - control-api.md and openapi.yaml: only if `/healthz` gains the PID (an additive change);
-  - quality.md and the integration tests: start detached, check health, stop;
+  - architecture.md: the private startup handshake and shutdown of the selected management interface;
+  - quality.md and the integration tests: cover the PoC acceptance checks above;
   - implementation_plan.md: a milestone.
+
+## P-5: read and run coordinator scenarios from a file
+
+- **Status.** Proposed 2026-11-20 as a separate feature built on P-3.
+- **Purpose.** An operator can repeat a multi-session workflow by editing its participants, prompts and steps in a file. A possible entry point is `yasdef-channel-router run <scenario>`.
+- **How it would work.** The runner reads the file and uses P-3's operations to start or resume participants, wait for observed states, send prompts, observe forks and stop sessions. It writes the run timeline. Each participant can start fresh with its own model or resume a saved conversation by session ID. For example, a scenario can reopen yesterday's implementer and start a new reviewer on the chosen model.
+- **Open design questions.** Choose the file format (JSON or YAML), where scenarios and prompts live, and what the runner does when a step fails or times out.
