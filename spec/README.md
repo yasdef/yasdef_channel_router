@@ -102,7 +102,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | ID | Requirement |
 |---|---|
 | NFR-1 Security | The HTTP API binds a loopback address only. It checks the `Host` header against DNS rebinding and requires `Content-Type: application/json` on POST; together these stop web pages from injecting prompts. The link socket is mode 0600 inside a 0700 directory. Notification content is never logged. This assumes a single-user machine (D-2). |
-| NFR-2 Robustness | The request body is at most 64 KiB and a link frame at most 1 MiB. At most 1000 notification records are kept. Shutdown on SIGINT and SIGTERM is graceful. |
+| NFR-2 Robustness | The request body is at most 64 KiB and a link frame at most 1 MiB. At most 1000 notification records are kept. At most one `claude agents --json` call runs at a time, at most one starts per second, and each is limited to 5 s plus 1 s to close its output (P-2). Shutdown on SIGINT and SIGTERM is graceful. |
 | NFR-3 Compatibility | Targets Claude Code 2.1.287; M0 ran on 2.1.289 and the M5 smoke test on 2.1.318. The shim must never negotiate MCP protocol revision `2026-07-28`; the SDK's `SupportedProtocolVersions` option enforces this (D-4, channel-shim.md). |
 | NFR-4 Observability | Structured logs carrying `channel_id` and `notification_id`. Every API error has a stable machine-readable code. |
 | NFR-5 Quality | The gates in [quality.md](quality.md) pass. |
@@ -124,6 +124,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | D-11 | Go 1.26 with toolchain go1.26.11. golangci-lint v2.11.4 and govulncheck v1.8.0 are pinned and built with that toolchain. | Go 1.25 is out of support since Go 1.27. golangci-lint must be built with a Go version at least as new as the module's. M4 moved to go1.26.10 for standard-library security fixes. The v0.1.0 release uses go1.26.11 for the net/http fix reported by govulncheck. [GO-2026-6859](https://pkg.go.dev/vuln/GO-2026-6859) |
 | D-12 | The coordinator PoC uses client subcommands of the existing binary (P-3). For each participant the coordinator can resume a completed session by ID or start a new session with its own model. Reading and executing scenario files is a separate proposal (P-5). | A finished implementer can continue with its earlier context alongside a fresh reviewer. The caller can compose the commands directly. |
 | D-13 | The PoC includes all three router lifecycle commands from P-4. `serve --detach` confirms startup, `status` reports the running instance, and `stop` waits for graceful shutdown. File logging is opt-in via `--log-file <path>`. | An operator can close the launching terminal and manage that router from another terminal. An ordinary run leaves no log file to maintain. |
+| D-14 | A channel's Claude session is matched by the shim's parent PID only: the shim reports it as `ppid`, and it is compared with `pid` in `claude agents --json`. There is no fallback to session ID or name. | Claude Code starts the shim directly, and the parent PID stays right through `/clear`, `/rename` and `/resume`. The session ID goes stale on `/clear` and `/resume`, and a name can change or belong to another session ([P-2 design](feature_design/p-2-session-state.md)). Decided 2026-11-22. |
 
 ## Open questions to verify
 

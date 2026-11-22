@@ -85,12 +85,14 @@ Implementation (D-4): wrap the SDK's `StdioTransport` to keep its `mcp.Connectio
 
 | Direction | Frame | When |
 |---|---|---|
-| shim → router | `{"type":"hello","channelId":"implementer_…","pid":51234}` | First frame, after the MCP handshake |
+| shim → router | `{"type":"hello","channelId":"implementer_…","pid":51234,"ppid":51200}` | First frame, after the MCP handshake |
 | router → shim | `{"type":"ok"}` | Registered |
 | router → shim | `{"type":"error","code":"channel_id_in_use"\|"invalid_channel_id","message":"…"}` | Refused; the router closes the connection |
 | router → shim | `{"type":"notify","id":"5f3a…","content":"…"}` | For each notification |
 | shim → router | `{"type":"ack","id":"5f3a…"}` | The MCP notification was written |
 | shim → router | `{"type":"ack","id":"5f3a…","error":"…"}` | Writing it failed. A broken stdout ends the shim instead (§1.5) |
+
+`ppid` is the shim's parent, the Claude Code process (D-14). The shim reads it once at startup and sends the same value on a retry.
 
 ## 3. Testing the contract
 

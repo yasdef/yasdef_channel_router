@@ -2,7 +2,7 @@
 
 **Proposal** · [P-2 in the proposal register](../proposals.md#p-2-report-the-claude-sessions-state-with-the-channel)
 
-**Status:** draft, 2026-11-22, review open. The user decided the matching rule (parent PID only) and the five design choices listed at the end that day.
+**Status:** reviewed by the user on 2026-11-22, planned as [M7](../implementation_plan.md#m7--p-2-session-state-with-the-channel). The user decided the matching rule (parent PID only) and the five design choices listed at the end that day, and approved five clarifications (6 to 10 there) with the implementation plan.
 
 ## Product outcome and scope
 
@@ -45,6 +45,7 @@ Claude Code starts the shim directly ([channel-shim.md §1.1](../channel-shim.md
 For `/status` and `/events`, the router finds the entry whose `pid` equals that `ppid` in a current `claude agents --json` snapshot (see "current, shared observations" below). It returns that entry's fields as they are in that snapshot, including its current `sessionId`.
 
 - `pid` is the only matching key. The session ID, name, channel ID, `cwd` and `kind` are not used, and there is no fallback.
+- An entry without `pid` is valid and never matches. Background sessions are listed that way while starting or when blocked without a process.
 - If the snapshot succeeds and no entry has that PID, the result is `session: null` with `no_matching_session`.
 
 | Scenario | Given | When | Then |
@@ -133,20 +134,20 @@ These are values inside the response, separate from the API's error codes. There
 
 All reads share one observation source.
 
-- A completed result, success or failure, can be reused for 1 s from its `observedAt`. Otherwise the reader waits for the next call to complete, joining one already running.
+- A completed result, success or failure, can be reused for 1 s from its `observedAt`. Otherwise the reader waits for the next call to complete, joining one already running, and takes that result whatever its age.
 - A result is usable for a channel only if its call started after that channel registered. A new channel never gets an answer from before it existed.
 - At most one call runs at a time, and calls start at least 1 s apart.
-- With subscribers, the router keeps polling. With none, it calls only for a waiting `/status`.
+- With subscribers, the router keeps polling. With none, it calls only for a waiting `/status`. After a call slower than 1 s, one more call may start before the last reader's cancellation is seen.
 
 | Scenario | Given | When | Then |
 |---|---|---|---|
 | AC-19 Shared call | Several channels and callers, no reusable result | They read concurrently | One CLI call. All get the same `observedAt`, each with its own match |
 | AC-20 Reuse and refresh | A completed result | Read within 1 s, then after it | First the same `observedAt`, then a newer one. Two calls never start less than 1 s apart |
 | AC-21 New channel | A result, or a running call, started before the channel registered | Read the new channel | It waits for a call started after registration |
-| AC-22 Polling stops | The only subscriber disconnects and no status read is waiting | More than 1 s passes | No further calls start. A call already running may finish |
+| AC-22 Polling stops | The only subscriber disconnects and no status read is waiting | More than 1 s passes | No further calls start, except one that may start at once after a call slower than 1 s. A call already running may finish |
 | AC-23 Disconnect while waiting | Status or events is waiting for a result | The channel disconnects | 404 `channel_not_found` |
 
-`/status` can now wait. It normally takes up to one CLI call (0.1–0.5 s observed), plus up to 1 s of spacing for a new channel.
+`/status` can now wait. It normally takes up to one CLI call (0.1–0.5 s observed), plus up to 1 s of spacing for a new channel. With a hanging CLI it can take about 6 s, or about 12 s for a channel that registered during that call.
 
 ### Requirement — subscribe to changes
 
@@ -221,7 +222,7 @@ events: send it, then send whenever the match for P changes
 |---|---|---|
 | Parent PID | The channel record | One registration |
 | Latest snapshot and the time of the last call | Resolver | Until router restart (D-5) |
-| Subscription: a signal that a newer snapshot exists | Resolver. The handler cancels it | One request |
+| Subscription: one slot holding the newest snapshot usable for that channel | Resolver. The handler cancels it | One request |
 | Last event sent | Events handler | One stream |
 
 No session identity is stored. Each answer is computed from a snapshot and the parent PID, which is why `/clear` and `/resume` need no special handling.
@@ -231,15 +232,16 @@ No session identity is stored. Each answer is computed from a snapshot and the p
 - One goroutine, started and joined by `serve`. It waits until there is a subscription and 1 s has passed since the last start, makes one call and publishes the result.
 - `/status` is a short subscription: it takes the first usable snapshot and cancels. One mechanism therefore covers caching, joining a running call and polling.
 - A caller that gives up cancels only its subscription. The call belongs to the resolver.
-- The command is `<claude-bin> agents --json` without a shell, with stdin closed and the router's environment. The timeout is 5 s, plus a 1 s `exec.Cmd.WaitDelay`, so one stuck call can't freeze status for every channel.
-- Failures are logged by reason and exit status when the reason changes. The CLI's output, stderr and session names are never logged.
+- A subscription passes the channel's registration time, so the resolver alone applies the reuse and freshness rules. It still knows nothing about channels.
+- The command is `<claude-bin> agents --json` without a shell, in its own process group, with stdin closed and the router's environment. The timeout is 5 s, plus a 1 s `exec.Cmd.WaitDelay`, so one stuck call can't freeze status for every channel.
+- Failures are logged by reason, with the exit status if the CLI exited, when the reason changes. The CLI's output, stderr and session names are never logged.
 - The interval, timeout and wait delay are parameters for tests. They aren't flags.
 
 ### Streaming and shutdown
 
-- The resolver stores the latest snapshot and signals each subscription without blocking. Each handler reads the latest one, so there are no queues and one stream never delays another.
-- On shutdown, the API context stops the resolver, which closes every subscription, so handlers return before `http.Server.Shutdown` reaches its 5 s limit. `Shutdown` doesn't end active streams by itself: without this, it times out and `serve` exits 1.
-- A handler still waiting for its first snapshot at shutdown aborts with `http.ErrAbortHandler`, which the existing recovery passes through. This avoids a new API error code.
+- The resolver stores the latest snapshot and replaces the value in each subscription's slot without blocking, so there are no queues and one stream never delays another.
+- On shutdown, the API context stops the resolver. It closes every subscription at once, returns a closed one to a late subscriber and doesn't publish the cancelled call, so handlers return before `http.Server.Shutdown` reaches its 5 s limit. `Shutdown` doesn't end active streams by itself: without this, it times out and `serve` exits 1.
+- A handler still waiting for its first snapshot at shutdown aborts with `http.ErrAbortHandler`, which the existing recovery passes through. This avoids a new API error code. A handler whose client left does the same. The request is still logged, with status 0 for no response.
 
 ### Main choice: parent PID
 
@@ -302,13 +304,13 @@ Unit tests inject snapshots or a command runner and never start a process. Integ
 | AC-1 | Router: two PIDs and changed IDs | Two shims under two fake parent processes, with the fake listing changed as in AC-1 | Check R-1 |
 | AC-2, AC-3 | Router: changed fields on one PID | — | Check R-2 |
 | AC-4, AC-5 | Router: same-name entries, parent absent | — | AC-5 belongs to check B-2 |
-| AC-6 | Link: round trip with `ppid`. Shim: the retry's `hello` | — | — |
+| AC-6 | Link: round trip with `ppid`. Shim: the retry's `hello`. Router: stores it and matches after registering again | — | — |
 | AC-7 to AC-9 | Session: parsing. Router: exact JSON | Main path with a fake listing | Check R-1 |
 | AC-10, AC-11 | Router: the source's call count stays zero | — | — |
-| AC-12 to AC-14 | Session: error classification | Resolver against a missing file, a failing script and a hanging executable, with short timeouts | — |
+| AC-12 to AC-14 | Session: error classification | CLI against a missing file, a failing script and a hanging executable, with short timeouts | — |
 | AC-15 to AC-17 | Session and router: broken JSON, an empty list, a failure after a success | — | — |
 | AC-18 | Router: POST while the source blocks | POST while the fake CLI hangs | — |
-| AC-19 to AC-22 | Session: a counting runner with millisecond intervals | — | — |
+| AC-19 to AC-22 | Session: a counting runner with millisecond intervals. Router: the time it subscribes with, and cancellation | — | — |
 | AC-23 | Router: remove the channel during the wait | — | — |
 | AC-24 to AC-28 | Router: parse the event stream | One stream through change, failure and recovery | Check R-2 |
 | AC-29 | Router: disconnect and register again | — | — |
@@ -366,6 +368,14 @@ These weren't in the proposal, or change it:
 4. **No slow-reader limits (decided in review, 2026-11-22).** There is no queue and no write deadline. The busiest recorded session made 20 status changes in a run, and a connection nobody reads holds about 1,650 events before a write blocks. A reader stuck beyond that holds only its own stream, and would make shutdown take 5 s and exit 1.
 5. **Shutdown closes waiting requests without a response (decided in review, 2026-11-22).** There is no 503 code. A unit test covers it.
 
+Clarifications, approved by the user with the implementation plan on 2026-11-22:
+
+6. **An entry without `pid` is valid.** It never matches. Choice 1 still applies to output that can't be parsed. Without this, one blocked background session would make every channel report `unparseable_output`.
+7. **The 1 s limit applies when a reader arrives.** A waiting reader takes the next usable result whatever its age. Without this, a call slower than 1 s would never answer anyone.
+8. **A cancelled call isn't published.** A subscription after the resolver stopped is closed. Shutdown then can't invent a failure or wait for a reader nobody will release. The CLI runs in its own process group, so a Ctrl-C in the router's terminal reaches only the router.
+9. **A request dropped without a response is logged with status 0.**
+10. **The worst-case wait of `/status` is documented.** `GET /v1/channels` is the fast check that a channel is connected.
+
 ## Implementation plan
 
-No milestone yet. Tasks are added to the [implementation plan](../implementation_plan.md) after the user says the review of this design is finished.
+[M7 — P-2: session state with the channel](../implementation_plan.md#m7--p-2-session-state-with-the-channel) holds the tasks and exit criteria.

@@ -20,7 +20,7 @@ func TestRoundTrip(t *testing.T) {
 		frame Frame
 		wire  string
 	}{
-		{"hello", Hello{ChannelID: "implementer_1", PID: 51234}, `{"type":"hello","channelId":"implementer_1","pid":51234}`},
+		{"hello", Hello{ChannelID: "implementer_1", PID: 51234, PPID: 51200}, `{"type":"hello","channelId":"implementer_1","pid":51234,"ppid":51200}`},
 		{"ok", OK{}, `{"type":"ok"}`},
 		{"error", Error{Code: CodeChannelIDInUse, Message: "taken"}, `{"type":"error","code":"channel_id_in_use","message":"taken"}`},
 		{"notify", Notify{ID: "5f3a", Content: "line 1\nline 2"}, `{"type":"notify","id":"5f3a","content":"line 1\nline 2"}`},

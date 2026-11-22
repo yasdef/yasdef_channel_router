@@ -1,2 +1,2 @@
 go test fuzz v1
-[]byte("{\"type\":\"hello\",\"channelId\":\"implementer_1\",\"pid\":51234}\n")
+[]byte("{\"type\":\"hello\",\"channelId\":\"implementer_1\",\"pid\":51234,\"ppid\":51200}\n")

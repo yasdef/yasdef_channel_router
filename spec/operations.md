@@ -21,9 +21,12 @@ Invalid values exit with code 2 and a message naming the setting.
 |---|---|---|
 | `--listen` | `127.0.0.1:8790` | Must be a loopback IP literal (`127.0.0.0/8` or `::1`) with a port; a host name such as `localhost` is refused, since it could resolve elsewhere. The `Host` guard accepts any loopback IP, so every allowed address is reachable (control-api.md). |
 | `--socket` | `~/.yasdef/channel_router/router.sock` | Its directory is created with mode 0700 if missing. Socket paths are limited to about 104 bytes on macOS. |
+| `--claude-bin` | `claude` | The Claude Code executable that session lookups run, as `<claude-bin> agents --json`: a path, or a name on the router's `PATH`. Empty exits 2. A missing executable doesn't stop the router from starting, because delivery doesn't need it; lookups fail with `claude_cli_not_found`. |
 | `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. It also limits each write to a shim's link: a write that takes longer closes the link (502 `channel_lost`). |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
 | `--log-format` | `json` | `json` or `text` |
+
+`claude agents --json` runs with the router's environment, so the router must see the same Claude Code configuration directory (`CLAUDE_CONFIG_DIR`) as the sessions it serves. With another one, the listing doesn't contain them.
 
 ### `channel` (the shim)
 
@@ -37,7 +40,7 @@ Set through environment variables, in the `env` block of the session's MCP confi
 
 ## Files
 
-There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at that path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. Nothing else is written.
+There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at that path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. The router writes nothing else. The `claude agents --json` it runs may create `.claude.json` in an empty Claude Code configuration directory.
 
 ## Security model
 
@@ -58,6 +61,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
   - `channel registered`, `channel removed`, and `channel rejected`
   - `notification sent`, `notification written`, and `notification failed`
   - every API request, with method, path, status, and duration
+- Logged at `warn`: `session lookup failed`, when the failure's `reason` changes, with the CLI's `exit_status` if it exited. The CLI's output and stderr are never logged.
 
 ## Exit codes
 

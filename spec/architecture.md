@@ -24,6 +24,7 @@
 | Channel registry | router | A map from channel ID to link connection, holding connected channels only |
 | Notification records | router | Notification states, ack timeouts, a cap of 1000 records |
 | Link listener | router | Accepts shim connections on the Unix socket; one reader goroutine per connection |
+| Session resolver | router | One shared observation of `claude agents --json` for every reader |
 | MCP server | shim | MCP over stdio (official Go SDK), the channel capability, `instructions`, writing channel notifications |
 | Link client | shim | Connects after the MCP handshake, sends `hello`, turns `notify` frames into notifications, sends `ack`, applies the retry rule (D-7) |
 
@@ -33,7 +34,7 @@
 
 1. Bind the HTTP listener, which must be a loopback address. If the port is taken (another router, for example), exit 1. This bind doubles as the single-instance check.
 2. Create the socket directory with mode 0700 if it's missing. Remove any stale socket file, bind the socket, and set it to mode 0600. Anything else at that path is an error, and so is a socket something still listens on (another router on another port): exit 1.
-3. Log `router started`. `GET /healthz` now returns 200.
+3. Log `router started` and start the session resolver. `claude` isn't looked up at startup: delivery doesn't need it. `GET /healthz` now returns 200.
 
 ### Registration
 
@@ -42,7 +43,7 @@ Claude Code ──spawn──▶ shim (YASDEF_CHANNEL_ID=X)
 shim: missing or invalid X → log it and exit 2 (Claude Code shows the server as failed in /mcp)
 Claude Code ⇄ shim: MCP initialize / initialized
 shim ──connect router.sock──▶ router
-shim ── hello{channelId:X, pid} ──▶ router
+shim ── hello{channelId:X, pid, ppid} ──▶ router
 router: X is free → registry[X] = connection   ◀── ok ──
         X is taken → ◀── error{code:"channel_id_in_use"} ── and close   (the shim applies D-7)
 ```
@@ -92,7 +93,7 @@ An `error` frame counts as a failed attempt. A retry that succeeds resets the ru
 
 ### Shutdown (SIGINT or SIGTERM)
 
-Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link listener and all links; shims then follow D-7. Remove the socket file and exit 0. Notification records are discarded (D-5).
+Stop the session resolver, which releases its subscribers at once, and the HTTP server (`http.Server.Shutdown`, at most 5 s). Wait for both. Close the link listener and all links; shims then follow D-7. Remove the socket file and exit 0. Notification records are discarded (D-5).
 
 ## Notification lifecycle
 
@@ -114,9 +115,10 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 - **Notification records:** a map plus an insertion-order list behind one mutex. Each record has a stop-able `time.AfterFunc` timer, stopped when the record reaches a terminal state.
 - **Lock order:** the connection's write lock first, then the registry lock, never the reverse. Registration takes the registry lock briefly while holding the connection lock. Notify handlers look the channel up, release the registry lock, and only then take the connection lock.
 - **Link connection:** writes are serialized by a per-connection mutex, so frames never interleave and sequential notifications keep their order. One reader goroutine per connection decodes frames and applies `ack`s. When the connection closes, that goroutine is the single cleanup path: it removes the channel, only if the registry still points at this connection, and fails that channel's pending records.
+- **Session resolver:** one goroutine makes the `claude agents --json` calls: one at a time, starts at least 1 s apart, and only while a subscription exists (after a call slower than 1 s, one more may start before a reader's cancellation is seen). Each subscription is one slot holding the newest snapshot whose call started after the time the subscriber passed (the channel's registration). The resolver replaces that value without blocking, so one reader never delays another. A result is reused if it's less than 1 s old when a reader arrives; a waiting reader takes the next usable one whatever its age. Its mutex is never held during a call or while taking another lock. Cancelling it closes every subscription at once, closes later ones immediately, and publishes nothing from the cancelled call.
 - **Shim:** the MCP SDK runs its own loop over stdio. The link client runs in one goroutine and writes notifications through the SDK connection (`Connection.Write` is documented as safe for concurrent calls).
 - **Shutdown:** every goroutine ends when the root `context.Context` is cancelled or its connection closes.
-- **Testing timing:** the ack timeout and the 5 s retry delay are parameters, so tests run them in milliseconds without a clock abstraction.
+- **Testing timing:** the ack timeout, the 5 s retry delay and the session list interval, timeout and wait delay are parameters, so tests run them in milliseconds without a clock abstraction.
 
 ## Limits
 
@@ -127,6 +129,9 @@ Stop the HTTP server (`http.Server.Shutdown`, at most 5 s). Close the link liste
 | Notification records kept | 1000 (the oldest is dropped) |
 | Ack timeout | 5 s (`--ack-timeout`) |
 | One link write | the ack timeout; past it the link is closed |
+| Session list calls | one at a time, starts at least 1 s apart |
+| One session list call | 5 s, plus 1 s for output pipes to close |
+| Session list reuse | 1 s from the call's start |
 
 ## Code map
 
@@ -144,7 +149,7 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | Subcommand | Calls | Configuration |
 |---|---|---|
 | `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
-| `serve` | `router.Listen`, `ServeLinks`, `ServeAPI` | Flags |
+| `serve` | `router.Listen`, `ServeLinks`, `ServeAPI`, `session.Resolver.Run` | Flags |
 | `version` | — | — |
 
 `defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, and `ValidChannelID`.
@@ -155,9 +160,19 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 |---|---|---|
 | `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout. |
 | HTTP API | http.go, api.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five handlers. |
-| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn` and its counters. |
+| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), and its counters. |
 | `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
+
+### Session list (`internal/session`), in the router's process
+
+It knows nothing about channels or HTTP ([P-2 design](feature_design/p-2-session-state.md)).
+
+| Object | File | Role |
+|---|---|---|
+| `Snapshot` | snapshot.go | The result of one listing call: the entries or the reason it failed. `Find` matches by PID only (D-14); an entry without `pid` never matches. |
+| `CLI` | cli.go | `List` runs `<claude> agents --json` without a shell, in its own process group, with no stdin and a timeout. It keeps neither stderr nor, on failure, stdout. |
+| `Resolver` | resolver.go | `Run` makes the calls; `Subscribe` hands out the shared snapshots (Concurrency). It logs a failure's reason when it changes. |
 
 ### Shim (`internal/shim`), one process per session
 
@@ -182,7 +197,7 @@ How the shim ends:
 ### Registration through the code
 
 1. Claude Code finishes the handshake; the SDK calls back, and `Run` starts `linkClient.run`.
-2. `session` (shim) dials and sends `hello`.
+2. `session` (shim) dials and sends `hello`, with the parent PID that `Run` read at startup.
 3. `register` (router, link.go) validates the ID and, holding the link's write lock, inserts it with `registry.register` and writes `ok`, or writes `error` and closes.
 4. `session` reads `ok` and starts relaying. An `error` or a failed dial goes back to `run`, which applies D-7.
 
@@ -206,7 +221,8 @@ cmd/yasdef-channel-router/  main: subcommands serve | channel | version, flags, 
 internal/router/            HTTP API and guards, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
 internal/link/              frame types and the NDJSON codec, shared by router and shim
+internal/session/           Claude's session list, for the router only
 test/integration/           //go:build integration
 ```
 
-Dependency rule: `internal/shim` and `internal/router` never import each other. They share only `internal/link`.
+Dependency rule: `internal/shim` and `internal/router` never import each other. They share only `internal/link`. `internal/session` imports neither, and the shim never imports it.

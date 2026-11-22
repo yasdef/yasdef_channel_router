@@ -83,6 +83,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	logger = logger.With(slog.String("channel_id", cfg.ChannelID))
 
+	// Read once: if the parent died, a later read would name another process.
+	ppid := os.Getppid()
 	initialized := make(chan struct{})
 	var once sync.Once
 	server := newServer(cfg.Version, logger, func() { once.Do(func() { close(initialized) }) })
@@ -90,6 +92,7 @@ func Run(ctx context.Context, cfg Config) error {
 	client := &linkClient{
 		channelID:  cfg.ChannelID,
 		pid:        os.Getpid(),
+		ppid:       ppid,
 		dial:       unixDialer(cfg.SocketPath),
 		retryDelay: retryDelay,
 		emit:       transport.emit,

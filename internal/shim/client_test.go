@@ -30,7 +30,7 @@ type fakeRouter struct {
 func (r *fakeRouter) readHello() {
 	f, err := r.dec.Decode()
 	if assert.NoError(r.t, err) {
-		assert.Equal(r.t, link.Hello{ChannelID: "chan_1", PID: 4242}, f)
+		assert.Equal(r.t, link.Hello{ChannelID: "chan_1", PID: 4242, PPID: 4200}, f)
 	}
 }
 
@@ -118,6 +118,7 @@ func newTestClient(dial func(context.Context) (net.Conn, error), emit func(conte
 	return &linkClient{
 		channelID:  "chan_1",
 		pid:        4242,
+		ppid:       4200,
 		dial:       dial,
 		retryDelay: time.Millisecond,
 		emit:       emit,

@@ -191,7 +191,7 @@ func dialShim(t *testing.T, path string) *fakeShim {
 func connectShim(t *testing.T, path, channelID string) *fakeShim {
 	t.Helper()
 	s := dialShim(t, path)
-	s.send(t, link.Hello{ChannelID: channelID, PID: 4242})
+	s.send(t, link.Hello{ChannelID: channelID, PID: 4242, PPID: 4200})
 	require.Equal(t, link.OK{}, s.read(t))
 	return s
 }

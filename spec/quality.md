@@ -57,7 +57,7 @@
 
 ## Integration tests (`make test-integration`, build tag `integration`)
 
-Each test builds the binary and runs `serve` with a temporary socket path and a free port. The shim runs under a **fake MCP client** speaking raw JSON-RPC over its stdin and stdout.
+Each test builds the binary and runs `serve` with a temporary socket path, a free port and a fake `claude` passed through `--claude-bin`: no test runs the real one. The shim runs under a **fake MCP client** speaking raw JSON-RPC over its stdin and stdout.
 
 1. **Main path.** The handshake completes, then the channel appears in `GET /v1/channels`. A POST returns 202 with state `sent`. Polling `getNotificationById` reaches `written`. The fake client has received exactly one `notifications/claude/channel` with the expected content, and nothing on stdout failed to parse. Both processes run at `--log-level debug`, and the content carries a unique marker that must not appear in either process's stderr (the "never logged" rule).
 2. **Disconnect.** Closing the shim's stdin makes the shim exit 0. The channel disappears, and a POST then gets 404.

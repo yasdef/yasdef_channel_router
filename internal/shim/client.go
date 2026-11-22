@@ -23,6 +23,7 @@ var (
 type linkClient struct {
 	channelID  string
 	pid        int
+	ppid       int
 	dial       func(context.Context) (net.Conn, error)
 	retryDelay time.Duration
 	emit       func(ctx context.Context, content string) error
@@ -73,7 +74,7 @@ func (c *linkClient) session(ctx context.Context) (registered bool, err error) {
 
 	enc := link.NewEncoder(conn)
 	dec := link.NewDecoder(conn)
-	if err := enc.Encode(link.Hello{ChannelID: c.channelID, PID: c.pid}); err != nil {
+	if err := enc.Encode(link.Hello{ChannelID: c.channelID, PID: c.pid, PPID: c.ppid}); err != nil {
 		return false, err
 	}
 	f, err := decode(dec)

@@ -13,6 +13,15 @@ import (
 	"time"
 
 	"github.com/yasdef/yasdef_channel_router/internal/router"
+	"github.com/yasdef/yasdef_channel_router/internal/session"
+)
+
+// Limits on the session list calls (architecture.md, Limits). They aren't
+// flags.
+const (
+	sessionInterval     = time.Second
+	sessionCallTimeout  = 5 * time.Second
+	sessionCallPipeWait = time.Second
 )
 
 var (
@@ -26,6 +35,7 @@ var (
 type serveConfig struct {
 	listen     string
 	socket     string
+	claudeBin  string
 	ackTimeout time.Duration
 	logLevel   slog.Level
 	logFormat  string
@@ -59,6 +69,7 @@ func parseServeFlags(args []string, output io.Writer, getenv func(string) string
 	fs.SetOutput(output)
 	fs.StringVar(&cfg.listen, "listen", "127.0.0.1:8790", "HTTP address, loopback only (127.0.0.0/8 or ::1)")
 	socket := fs.String("socket", "", "link socket path (default ~/.yasdef/channel_router/router.sock)")
+	fs.StringVar(&cfg.claudeBin, "claude-bin", "claude", "Claude Code executable for session lookups: a path, or a name on PATH")
 	fs.DurationVar(&cfg.ackTimeout, "ack-timeout", 5*time.Second, "how long a notification may stay sent; also limits each link write")
 	level := fs.String("log-level", "info", "debug, info, warn or error")
 	fs.StringVar(&cfg.logFormat, "log-format", "json", "json or text")
@@ -79,6 +90,9 @@ func parseServeFlags(args []string, output io.Writer, getenv func(string) string
 			return serveConfig{}, fmt.Errorf("--socket: %w", err)
 		}
 		cfg.socket = path
+	}
+	if cfg.claudeBin == "" {
+		return serveConfig{}, fmt.Errorf("--claude-bin: %w", errEmpty)
 	}
 	if cfg.ackTimeout <= 0 {
 		return serveConfig{}, fmt.Errorf("--ack-timeout %s: %w", cfg.ackTimeout, errNotPositive)
@@ -117,6 +131,10 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	sessions, err := newSessionResolver(cfg.claudeBin, logger)
+	if err != nil {
+		return err
+	}
 	// TCP first: the port doubles as the single-instance check.
 	var lc net.ListenConfig
 	apiLn, err := lc.Listen(ctx, "tcp", cfg.listen)
@@ -145,6 +163,14 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 	linkCtx, stopLinks := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopLinks()
 
+	sessionsDone := make(chan struct{})
+	// Ends when apiCtx is cancelled, which also releases every subscriber, so
+	// the API can shut down.
+	go func() {
+		defer close(sessionsDone)
+		sessions.Run(apiCtx)
+	}()
+
 	apiDone := make(chan error, 1)
 	linksDone := make(chan error, 1)
 	// Both end when their context is cancelled. A failure in either cancels
@@ -165,6 +191,21 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 		logger.Info("router stopping")
 	}
 	apiErr := <-apiDone
+	<-sessionsDone
 	stopLinks()
 	return errors.Join(apiErr, <-linksDone)
+}
+
+// newSessionResolver doesn't look for bin: delivery works without Claude
+// Code, and each lookup reports claude_cli_not_found by itself.
+func newSessionResolver(bin string, logger *slog.Logger) (*session.Resolver, error) {
+	cli, err := session.NewCLI(bin, sessionCallTimeout, sessionCallPipeWait)
+	if err != nil {
+		return nil, fmt.Errorf("create session lister: %w", err)
+	}
+	r, err := session.NewResolver(cli.List, sessionInterval, logger)
+	if err != nil {
+		return nil, fmt.Errorf("create session resolver: %w", err)
+	}
+	return r, nil
 }

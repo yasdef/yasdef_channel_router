@@ -33,6 +33,7 @@ func TestRun(t *testing.T) {
 		{name: "unknown subcommand", args: []string{"bogus"}, wantCode: exitUsage},
 		{name: "serve help", args: []string{"serve", "-h"}, wantCode: exitOK},
 		{name: "serve invalid flag", args: []string{"serve", "--listen", "0.0.0.0:8790"}, wantCode: exitUsage},
+		{name: "serve empty claude bin", args: []string{"serve", "--claude-bin", ""}, wantCode: exitUsage},
 		{name: "channel invalid log level", args: []string{"channel"}, wantCode: exitUsage},
 	}
 	for _, tt := range tests {
@@ -98,6 +99,7 @@ func TestParseServeFlags(t *testing.T) {
 	assert.Equal(t, serveConfig{
 		listen:     "127.0.0.1:8790",
 		socket:     "/home/test/.yasdef/channel_router/router.sock",
+		claudeBin:  "claude",
 		ackTimeout: 5 * time.Second,
 		logLevel:   slog.LevelInfo,
 		logFormat:  "json",
@@ -105,11 +107,11 @@ func TestParseServeFlags(t *testing.T) {
 
 	cfg, err = parseServeFlags([]string{
 		"--listen", "[::1]:0", "--socket", "/s.sock", "--ack-timeout", "50ms",
-		"--log-level", "debug", "--log-format", "text",
+		"--log-level", "debug", "--log-format", "text", "--claude-bin", "/opt/claude",
 	}, io.Discard, envOf(nil))
 	require.NoError(t, err)
 	assert.Equal(t, serveConfig{
-		listen: "[::1]:0", socket: "/s.sock", ackTimeout: 50 * time.Millisecond,
+		listen: "[::1]:0", socket: "/s.sock", claudeBin: "/opt/claude", ackTimeout: 50 * time.Millisecond,
 		logLevel: slog.LevelDebug, logFormat: "text",
 	}, cfg)
 
@@ -125,6 +127,7 @@ func TestParseServeFlags(t *testing.T) {
 		{name: "no host", args: []string{"--listen", ":8790"}, wantErr: errNotLoopback},
 		{name: "no port", args: []string{"--listen", "127.0.0.1:"}, wantErr: errEmpty},
 		{name: "zero ack timeout", args: []string{"--ack-timeout", "0s"}, wantErr: errNotPositive},
+		{name: "empty claude bin", args: []string{"--claude-bin", ""}, wantErr: errEmpty},
 		{name: "log level", args: []string{"--log-level", "trace"}, wantErr: errInvalidLogLevel},
 		{name: "log format", args: []string{"--log-format", "xml"}, wantErr: errInvalidLogFormat},
 		{name: "extra argument", args: []string{"extra"}, wantErr: errUnexpectedArgs},
@@ -165,7 +168,13 @@ func shortSocketPath(t *testing.T) string {
 
 func testServeConfig(t *testing.T) serveConfig {
 	t.Helper()
-	return serveConfig{listen: "127.0.0.1:0", socket: shortSocketPath(t), ackTimeout: time.Second}
+	return serveConfig{
+		listen: "127.0.0.1:0",
+		socket: shortSocketPath(t),
+		// Missing on purpose: serve starts without it, and no test finds the real one.
+		claudeBin:  filepath.Join(t.TempDir(), "claude"),
+		ackTimeout: time.Second,
+	}
 }
 
 func TestServeStopsCleanly(t *testing.T) {

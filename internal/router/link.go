@@ -154,7 +154,8 @@ func (r *Router) serveLink(ctx context.Context, conn net.Conn) {
 	}
 	r.logger.Info("channel registered",
 		slog.String("channel_id", ch.id),
-		slog.Int("shim_pid", ch.pid))
+		slog.Int("shim_pid", ch.pid),
+		slog.Int("shim_ppid", ch.ppid))
 
 	err = r.readAcks(ch, dec)
 
@@ -188,7 +189,7 @@ func (r *Router) register(l *linkConn, dec *link.Decoder) (*channel, error) {
 			"channel id must match ^[A-Za-z0-9_-]{1,128}$", errInvalidChannelID)
 	}
 
-	ch := &channel{id: hello.ChannelID, pid: hello.PID, connectedAt: time.Now(), link: l}
+	ch := &channel{id: hello.ChannelID, pid: hello.PID, ppid: hello.PPID, connectedAt: time.Now(), link: l}
 	// ok must be the first frame on the link: a notify handler that finds ch
 	// waits for this lock until ok is written (architecture.md, Registration).
 	l.mu.Lock()

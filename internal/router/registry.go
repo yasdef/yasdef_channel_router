@@ -15,6 +15,7 @@ var errChannelIDInUse = errors.New("channel id in use")
 type channel struct {
 	id          string
 	pid         int
+	ppid        int // the session's process (D-14)
 	connectedAt time.Time
 	link        *linkConn
 	seq         uint64 // registration order; set by the registry

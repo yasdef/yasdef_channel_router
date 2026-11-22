@@ -32,8 +32,12 @@ const (
 	pollInterval = 20 * time.Millisecond
 )
 
-// binary is the router built once by TestMain.
-var binary string
+var (
+	// binary is the router built once by TestMain.
+	binary string
+	// fakeClaudePath is the fake claude script, written once by TestMain.
+	fakeClaudePath string
+)
 
 func TestMain(m *testing.M) {
 	os.Exit(runTests(m))
@@ -53,6 +57,12 @@ func runTests(m *testing.M) int {
 	build.Stdout, build.Stderr = os.Stderr, os.Stderr
 	if err := build.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "build binary:", err)
+		return 1
+	}
+
+	fakeClaudePath = filepath.Join(dir, "fake-claude")
+	if err := os.WriteFile(fakeClaudePath, []byte(fakeClaudeScript), 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "write fake claude:", err)
 		return 1
 	}
 	return m.Run()
@@ -189,6 +199,7 @@ func startRouter(t *testing.T, socket string) *routerProc {
 	t.Helper()
 	p := start(t, []string{
 		"serve", "--listen", "127.0.0.1:0", "--socket", socket, "--log-level", "debug",
+		"--claude-bin", newFakeClaude(t).bin, // never the real claude
 	}, nil, nil, nil)
 	// The OS picks the port; the router logs it (F-3).
 	listen, ok := p.waitLog(t, "router started")["listen"].(string)

@@ -32,6 +32,8 @@ type Frame interface {
 type Hello struct {
 	ChannelID string `json:"channelId"`
 	PID       int    `json:"pid"`
+	// PPID is the process that started the shim: Claude Code (D-14).
+	PPID int `json:"ppid"`
 }
 
 // OK tells the shim its channel is registered.

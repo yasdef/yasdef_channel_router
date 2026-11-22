@@ -106,6 +106,7 @@ func TestRegistration(t *testing.T) {
 	ch, ok := tr.channels.get("a")
 	require.True(t, ok)
 	assert.Equal(t, 4242, ch.pid)
+	assert.Equal(t, 4200, ch.ppid)
 	assert.WithinDuration(t, time.Now(), ch.connectedAt, time.Minute)
 }
 

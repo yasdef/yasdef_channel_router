@@ -29,6 +29,7 @@ Later milestones draw on the designs for individual proposals.
 | M4 | `cmd` wiring and integration tests | M2, M3 |
 | M5 | Manual end-to-end check, `v0.1.0` | M4 |
 | M6 | E1b coordinator (in `review42_experiments`) | M5 |
+| M7 | [P-2: session state with the channel](#m7--p-2-session-state-with-the-channel) | M5 |
 
 M2 and M3 can be done in either order.
 
@@ -412,3 +413,149 @@ consumer.
 `79e975f` and Claude Code 2.1.319. The timeline records one POST, the
 `written` notification and the completed identity file. Session 2 then
 launched and received a reply, as recorded in `review42_experiments/TODO.md`.
+
+## M7 — P-2: session state with the channel
+
+Goal: a coordinator that knows only a channel ID can ask whether that
+session is busy, idle or waiting, once (`/status`) or as live updates
+(`/events`). The answer stays with the same Claude window after `/clear`,
+`/rename` or `/resume`.
+
+Design: [P-2 — Session state with the channel](feature_design/p-2-session-state.md),
+reviewed on 2026-11-22. The AC numbers below are its acceptance scenarios,
+and its table "How each scenario is checked" says which test covers each.
+Build only what it describes. No new dependencies. Automated tests never run
+the real `claude`. Each task names the code it changes, the requirements it
+serves (FR-9 is the new subscription requirement) and where its tests live.
+
+- [x] **The shim reports which process started it.** (AC-6; FR-1, FR-7)
+  - Code: `Hello` in `internal/link/frame.go`; `Run` in
+    `internal/shim/server.go`; `linkClient.session` in
+    `internal/shim/client.go`; `channel` in `internal/router/registry.go`;
+    `register` and `serveLink` in `internal/router/link.go`.
+  - `ppid` in `hello`: the shim reads its parent PID once at startup and
+    sends it on every registration, the retry included. The router keeps it
+    with the channel and logs `shim_ppid`.
+  - Tests: the frame round trip (`TestRoundTrip`), the retry's `hello`
+    (`TestRetryRule`) and the router storing it (`TestRegistration`) (AC-6).
+  - Spec: D-14 (match by parent PID only) in README.md, `ppid` in
+    channel-shim.md §2, Registration in architecture.md.
+- [x] **`internal/session`: read Claude's session list.** (AC-7 to AC-9,
+      AC-12 to AC-16; FR-3)
+  - Code: new `snapshot.go` (`parse`, `Snapshot.Find`) and `cli.go`
+    (`CLI.List`, `reasonOf`) in `internal/session`.
+  - Run `claude agents --json` in its own process group, with the 5 s
+    timeout and 1 s `WaitDelay`, parse it, and find an entry by PID. A
+    failure is one of the design's reasons. Output that can't be parsed
+    fails as a whole, with no special cases. An entry without `pid` is
+    valid and never matches.
+  - Unit tests: a typical entry, omitted and unknown values, an entry without
+    `pid` (AC-7 to AC-9), broken JSON and an empty list (AC-15, AC-16), and
+    the reason for each kind of failure (AC-12 to AC-14).
+  - Integration tests in `test/integration`, the only directory
+    `make test-integration` runs, with fake executables: not found, failing,
+    and hanging (AC-12 to AC-14).
+  - Spec: the package in architecture.md and in the AGENTS.md layout.
+- [x] **`internal/session`: one shared observation for all callers.**
+      (AC-17, AC-19 to AC-22, AC-31; NFR-2)
+  - Code: new `resolver.go` (`Resolver.Run`, `Resolver.Subscribe`) in
+    `internal/session`.
+  - One resolver goroutine: at most one call at a time, at most one start a
+    second, calls only while someone waits or listens (one more may start
+    after a call slower than 1 s), a result reusable for 1 s and only for
+    channels registered before its call started. The 1 s applies when a
+    reader arrives: a reader already waiting takes the next such result
+    whatever its age.
+  - It keeps the latest snapshot and replaces each subscriber's one slot
+    without blocking, with no queues. Stopping it releases every subscriber
+    at once and closes later subscriptions. A cancelled call isn't published.
+  - Log a failure's reason when it changes, never the CLI's output or
+    session names.
+  - Tests with a counting runner and millisecond intervals: a failure after
+    a success (AC-17), sharing, reuse, a new channel, polling that stops
+    (AC-19 to AC-22), a call slower than the interval, shutdown during a call
+    and a subscription after it (AC-31).
+  - Spec: the resolver, its concurrency and limits in architecture.md.
+- [x] **`serve` runs the resolver.** (Configuration; NFR-2)
+  - Code: `serveConfig`, `parseServeFlags` and `serve` in
+    `cmd/yasdef-channel-router/serve.go`; `startRouter` in
+    `test/integration/helpers_test.go`.
+  - Add `--claude-bin` (default `claude`; empty exits 2). Run the resolver
+    under the API's context and wait for it on shutdown. A missing
+    executable doesn't stop the router from starting.
+  - Point the existing `serve` and integration tests at a fake `claude`
+    before any endpoint uses the resolver.
+  - Tests: the flag's default and empty value (`TestParseServeFlags`),
+    startup and shutdown without `claude` (`TestServeStopsCleanly`).
+  - Spec: the flag and the Claude configuration directory in operations.md.
+- [ ] **`/status` returns the session or the reason.** (AC-1 to AC-11,
+      AC-15 to AC-18, AC-21 to AC-23, AC-31; FR-3, FR-8)
+  - Code: `Config` and `New` in `internal/router/router.go`;
+    `registry.register` and `registry.remove` (the `done` signal);
+    `requestStatusByChannelID` in `api.go`; new `observation.go`; `handle`
+    and `logRequests` in `http.go`.
+  - The router takes the observation source through a small interface and
+    `serve` passes the resolver. Add `session` and `sessionResolution`,
+    matched only by parent PID, from one function that `/events` will reuse.
+  - The request waits for a usable observation. A channel that disconnects
+    meanwhile gives 404, through a `done` signal closed wherever the channel
+    is removed. A router shutdown drops the connection, and the request is
+    still logged. A client that leaves cancels its subscription.
+  - Tests with an injected source: matching (AC-1 to AC-6), the response
+    (AC-7 to AC-9), no CLI use where none is needed (AC-10, AC-11), failed
+    lookups (AC-15 to AC-17), delivery while a lookup hangs (AC-18), the
+    subscription's time and cancellation (AC-21, AC-22), disconnect while
+    waiting (AC-23), one unit test for shutdown while waiting (AC-31).
+  - Spec, in the same change: control-api.md and `openapi.yaml`; FR-3, scope
+    and glossary in README.md; the flow in architecture.md; troubleshooting
+    for each reason in operations.md; the status line in `QUICK_DEMO.md`.
+- [ ] **`/events` streams the changes.** (AC-10, AC-22 to AC-30, AC-32;
+      FR-8, FR-9)
+  - Code: `handler` and `statusRecorder` in `internal/router/http.go`; new
+    `events.go`, which reuses `observation.go`.
+  - Add the SSE route and `statusRecorder.Unwrap`. Send the current
+    observation first, then only changes. End without a final event when the
+    channel disconnects or the router stops. No replay, no reader queue, no
+    write deadline.
+  - Tests: an unknown channel and a disconnect before the first event
+    (AC-10, AC-23), the headers and content (AC-24 to AC-28), a client that
+    leaves a quiet stream (AC-22), registering again
+    (AC-29), shutdown with an open stream (AC-30), the `Host` guard (AC-32).
+  - Spec, in the same change: control-api.md and `openapi.yaml`, now six
+    operations; a new FR and SSE in scope in README.md; stream and shutdown
+    in architecture.md; request logging in operations.md; the operation list
+    in the root `README.md`.
+- [ ] **Integration tests through the real binary, with a fake `claude`.**
+      (AC-1, AC-7 to AC-9, AC-12, AC-14, AC-18, AC-24 to AC-28, AC-30, AC-33;
+      NFR-1)
+  - Code: new `session_test.go` in `test/integration`, and a fake parent
+    process for the shim: `startShim` makes the test every shim's parent.
+  - `/clear` in A, then resume `S1` in B: two shims under two fake Claude
+    processes (AC-1).
+  - The main path with session fields (AC-7 to AC-9), and delivery while the
+    CLI hangs (AC-18).
+  - One stream through a change, unchanged polls, a failure, a recovery and
+    a reconnect (AC-24 to AC-28), and SIGTERM with a stream open (AC-30).
+  - Markers in a session name and in the CLI's stderr never reach the debug
+    log, and a CLI that exits 3 logs exit_status 3 (AC-33).
+  - Spec: the P-2 tests and manual checks in quality.md.
+- [ ] **`make ci` green**, before the manual checks.
+- [ ] **Manual checks with real Claude Code.** The agent prepares the
+      commands; the user runs the windows and reports.
+  - R-1, the main acceptance: after one prompt and `/clear` in A, and
+    `claude --resume S1` in B, A's channel reports A's PID and `S2`, agreeing
+    with `claude agents --json`.
+  - R-2: `/events` follows a turn, a permission prompt, `/rename` and
+    `/resume`: each state that lasts over 2 s appears.
+  - Record "Results (M7)" and the Claude Code version under NFR-3 in
+    README.md. Where reality differs from the design, update the design and
+    the spec in the same change.
+
+**Exit:** all 33 acceptance scenarios pass as the design's table assigns
+them (except AC-5's real check B-2, outside M7), R-1 and R-2 are recorded,
+the spec and `openapi.yaml` match the behaviour, and `make ci` is green.
+
+Not part of M7: the design's
+[separate checks](feature_design/p-2-session-state.md#unverified-with-a-separate-check)
+of background sessions (`--bg`), the `←` agents view and Linux. No support
+is claimed for `--bg` until it's checked.
