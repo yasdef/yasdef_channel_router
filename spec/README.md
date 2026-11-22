@@ -14,8 +14,9 @@
 | [channel-shim.md](channel-shim.md) | The MCP contract with Claude Code, and the shim ↔ router link protocol |
 | [operations.md](operations.md) | Configuration, files, security, logging, running, preflight checklist, troubleshooting |
 | [quality.md](quality.md) | Test strategy, quality gates, linting, definition of done |
-| [implementation_plan.md](implementation_plan.md) | Milestones M0–M6 with tasks and exit criteria; the order in which the spec gets built |
 | [proposals.md](proposals.md) | Proposals beyond the MVP, selected PoC requirements and open design questions |
+| [Feature design template](feature_design/TEMPLATE.md) | One design per proposal taken forward, with its behavior, technical choices and acceptance scenarios |
+| [implementation_plan.md](implementation_plan.md) | Shared implementation checklist, dependencies and milestone exit criteria |
 
 The machine-readable API contract (OpenAPI 3.1) is a project artifact rather than part of the spec. It lives at the repository root: [../openapi.yaml](../openapi.yaml).
 
