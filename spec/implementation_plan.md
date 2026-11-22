@@ -382,7 +382,7 @@ govulncheck, build.
       `no MCP server configured with that name` shows up in a normal run
       decides what preflight step 5 in operations.md tells operators.
 - [x] Update the README status line: code present, MVP.
-- [ ] The user tags `v0.1.0`.
+- [x] Tag the release `v0.1.0`.
 
 **Exit:** the smoke test passed and its results are recorded.
 
@@ -392,18 +392,20 @@ This milestone lives in the other repo and follows its `TODO.md` (E1b steps 0
 to 4). It's listed here so the router work is seen through to its first
 consumer.
 
-- [ ] Preflight: `GET /healthz` succeeds and the router binary exists.
-- [ ] A per-run `implementer_<uuid>` name, `runs/<run-id>/mcp_config.json`,
+- [x] Preflight: `GET /healthz` succeeds and the router binary exists.
+- [x] A per-run `implementer_<uuid>` name, `runs/<run-id>/mcp_config.json`,
       and launching session 1 with the development-channels flag and the
       prompt after `--`.
-- [ ] Poll `claude agents --json`: trigger on the first `busy` → `idle`, treat
+- [x] Poll `claude agents --json`: trigger on the first `busy` → `idle`, treat
       `waiting` as not idle, apply a timeout, and write `timeline.log`.
-- [ ] Check the channel's status (200), POST prompt 2, then poll
+- [x] Check the channel's status (200), POST prompt 2, then poll
       `getNotificationById` until `written` or `failed`. No resend.
-- [ ] `wait_for_identity`, then launch session 2 and record the results as
+- [x] `wait_for_identity`, then launch session 2 and record the results as
       `TODO.md` lists.
-- [ ] Keep the coordinator Python 3.9-compatible, since the `.venv` is 3.9.6:
+- [x] Keep the coordinator Python 3.9-compatible, since the `.venv` is 3.9.6:
       no `match`, no `X | Y` type unions.
 
-**Exit:** E1b executed, with its results recorded in
-`review42_experiments/TODO.md`.
+**Exit met on 2026-11-08.** E1b run `20261108-183700-037647` used router
+`79e975f` and Claude Code 2.1.319. The timeline records one POST, the
+`written` notification and the completed identity file. Session 2 then
+launched and received a reply, as recorded in `review42_experiments/TODO.md`.
