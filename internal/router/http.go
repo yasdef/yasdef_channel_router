@@ -97,6 +97,7 @@ func (r *Router) handler() http.Handler {
 	mux.Handle("GET /healthz", r.handle(r.getHealth))
 	mux.Handle("GET /v1/channels", r.handle(r.getAllChannels))
 	mux.Handle("GET /v1/channels/{channelId}/status", r.handle(r.requestStatusByChannelID))
+	mux.Handle("GET /v1/channels/{channelId}/events", r.handle(r.subscribeToEventsByChannelID))
 	mux.Handle("POST /v1/channels/{channelId}/notifications", r.handle(r.notifyChannelByChannelID))
 	mux.Handle("GET /v1/channels/{channelId}/notifications/{notificationId}", r.handle(r.getNotificationByID))
 	return r.logRequests(r.recoverPanics(r.checkHost(mux)))
@@ -182,6 +183,11 @@ type statusRecorder struct {
 func (s *statusRecorder) WriteHeader(status int) {
 	s.status = status
 	s.ResponseWriter.WriteHeader(status)
+}
+
+// Unwrap lets http.ResponseController flush an event stream.
+func (s *statusRecorder) Unwrap() http.ResponseWriter {
+	return s.ResponseWriter
 }
 
 func (r *Router) logRequests(next http.Handler) http.Handler {

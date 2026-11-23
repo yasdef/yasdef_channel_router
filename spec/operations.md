@@ -60,7 +60,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
   - `router started` and `router stopping`
   - `channel registered`, `channel removed`, and `channel rejected`
   - `notification sent`, `notification written`, and `notification failed`
-  - every API request, with method, path, status, and duration. Status 0 means the request ended without a response: its client left, or the router stopped while it waited for a session lookup.
+  - every API request, with method, path, status, and duration. An event stream is logged when it ends, so its duration is how long it was open. Status 0 means the request ended without a response: its client left, or the router stopped while it waited for a session lookup.
 - Logged at `warn`: `session lookup failed`, when the failure's `reason` changes, with the CLI's `exit_status` if it exited. The CLI's output and stderr are never logged.
 
 ## Exit codes

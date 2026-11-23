@@ -50,8 +50,8 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 - One router per OS user per machine.
 - Many concurrent channels, one per Claude Code session.
 - One-way delivery: router → session.
-- The control API operations `getHealth`, `getAllChannels`, `requestStatusByChannelId`, `notifyChannelByChannelId`, and `getNotificationById`.
-- The state Claude Code reports for each channel's session, from `claude agents --json`, matched by the shim's parent process (P-2, D-14).
+- The control API operations `getHealth`, `getAllChannels`, `requestStatusByChannelId`, `subscribeToEventsByChannelId`, `notifyChannelByChannelId`, and `getNotificationById`.
+- The state Claude Code reports for each channel's session, from `claude agents --json`, matched by the shim's parent process (P-2, D-14), read once or followed as a server-sent event stream.
 - Runs on macOS and Linux.
 
 **Selected for the coordinator PoC after the MVP:** client subcommands for managing Claude Code sessions (D-12). The PoC must be able to resume a completed conversation by its Claude Code session ID and to launch a new session with a caller-selected model.
@@ -60,7 +60,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 - Two-way channels (a reply tool) and permission relay.
 - Keeping state across router restarts.
 - Access from other machines, TLS, multiple users, an auth token.
-- A metrics endpoint and an event stream (SSE).
+- A metrics endpoint.
 - Windows (named pipes).
 - Claude Code's allowlisted `--channels` mode.
 - **Shim reconnects with exponential backoff.** The MVP retries once, see D-7.
@@ -96,7 +96,8 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | FR-5 | `getNotificationById` returns the current state of a notification. |
 | FR-6 | `getHealth` reports that the router is running, so a preflight check can confirm it. |
 | FR-7 | Shim connection rule (D-7): if the router can't be reached or the connection drops, the shim waits 5 s and tries once more; if that fails, the shim exits. |
-| FR-8 | When a shim's connection closes, its channel is removed at once, and its notifications still in `sent` become `failed: channel_lost`. A status request still waiting for that channel gets `channel_not_found`. |
+| FR-8 | When a shim's connection closes, its channel is removed at once, and its notifications still in `sent` become `failed: channel_lost`. A status request or event subscription still waiting for that channel gets `channel_not_found`, and an open event stream for it ends. |
+| FR-9 | `subscribeToEventsByChannelId` streams a channel's session observation as server-sent events: the current one first, then each change. It doesn't replay, and it ends without a final event when the channel disconnects or the router stops ([P-2](feature_design/p-2-session-state.md)). |
 
 ### Non-functional
 

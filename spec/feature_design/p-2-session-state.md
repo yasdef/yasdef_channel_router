@@ -163,6 +163,7 @@ data: {"session":{"pid":51200,"sessionId":"e4c130d6-0b1a-4c55-9d0e-2f6a8b7c9d10"
 - The first event is the current observation.
 - A later event is sent when any `session` field, `resolvedBy` or `error` differs from the last event on that stream. A newer `observedAt` alone sends nothing.
 - Changes between two samples can go unseen.
+- Nothing is sent while nothing changes, and there is no heartbeat, so a client must not put a read timeout on the stream.
 - Nothing is replayed, and `Last-Event-ID` is ignored.
 - The stream ends, with no final event, when the channel disconnects or the router stops. The caller reconnects and gets the current observation, a 404, or a refused connection if the router stopped.
 

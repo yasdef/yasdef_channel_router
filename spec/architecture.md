@@ -20,7 +20,7 @@
 
 | Component | Process | Responsibility |
 |---|---|---|
-| HTTP API | router | Five operations; the `Host` and `Content-Type` guards; the error envelope |
+| HTTP API | router | Six operations, one of them an event stream; the `Host` and `Content-Type` guards; the error envelope |
 | Channel registry | router | A map from channel ID to link connection, holding connected channels only |
 | Notification records | router | Notification states, ack timeouts, a cap of 1000 records |
 | Link listener | router | Accepts shim connections on the Unix socket; one reader goroutine per connection |
@@ -82,7 +82,20 @@ router: read X's counters, cancel the subscription
 router ── 200 {channel, notifications, session, sessionResolution} ──▶ coordinator
 ```
 
-Only this operation waits for the resolver. Notify, the channel list and `/healthz` never do, so delivery keeps working while `claude` hangs or is missing.
+Only status and events wait for the resolver. Notify, the channel list and `/healthz` never do, so delivery keeps working while `claude` hangs or is missing.
+
+### Event stream (P-2)
+
+```
+coordinator ── GET /v1/channels/X/events ──▶ router
+router: look up X (404 if absent), subscribe as for status, wait for the first snapshot
+        (X removed meanwhile → 404 JSON; client gone or shutdown → no response)
+router ── 200 text/event-stream, data: {session, sessionResolution} ──▶ coordinator
+loop:   next snapshot → match X's ppid → send only if session, resolvedBy or error changed
+        X removed, client gone, resolver stopped or write error → end the response, no final event
+```
+
+The handler holds the `channel` it looked up, never the ID, so a newer registration of X never appears on an old stream. While a stream is open, its subscription keeps the resolver polling once a second.
 
 ### Disconnect
 
@@ -108,7 +121,7 @@ An `error` frame counts as a failed attempt. A retry that succeeds resets the ru
 
 ### Shutdown (SIGINT or SIGTERM)
 
-Stop the session resolver, which releases its subscribers at once, and the HTTP server (`http.Server.Shutdown`, at most 5 s). Wait for both. Close the link listener and all links; shims then follow D-7. Remove the socket file and exit 0. Notification records are discarded (D-5).
+Stop the session resolver, which releases its subscribers at once, and the HTTP server (`http.Server.Shutdown`, at most 5 s). `Shutdown` doesn't end event streams by itself; the closed subscriptions do, so open streams end silently well within the limit. Wait for both. Close the link listener and all links; shims then follow D-7. Remove the socket file and exit 0. Notification records are discarded (D-5).
 
 ## Notification lifecycle
 
@@ -174,7 +187,7 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | Object | File | Role |
 |---|---|---|
 | `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout, and the `SessionSource` (the session resolver, a fake in tests). |
-| HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five handlers. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields, and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
+| HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five JSON handlers. events.go: the event stream; `statusRecorder.Unwrap` lets it flush through the request log. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields (shared by both endpoints), and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
 | `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. |
 | `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |

@@ -353,6 +353,8 @@ func TestHostGuard(t *testing.T) {
 	t.Parallel()
 
 	tr := startRouter(t, testAckTimeout, nil)
+	connectShim(t, tr.socket, "a") // so a passed guard would subscribe
+	t.Cleanup(func() { assert.Empty(t, tr.source.subscriptions(), "the CLI isn't used") })
 	u, err := url.Parse(tr.api.URL)
 	require.NoError(t, err)
 	port := u.Port()
@@ -380,7 +382,8 @@ func TestHostGuard(t *testing.T) {
 
 			paths := []string{"/healthz", "/v1/channels"}
 			if !tt.ok {
-				paths = append(paths, "/unknown") // the guard runs before routing
+				paths = append(paths, "/unknown", // the guard runs before routing
+					"/v1/channels/a/status", "/v1/channels/a/events")
 			}
 			for _, path := range paths {
 				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, tr.api.URL+path, http.NoBody)

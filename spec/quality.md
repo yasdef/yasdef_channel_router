@@ -40,7 +40,9 @@
     - the 1000-record cap;
     - rejecting a duplicate ID, while re-registering the same ID after its connection closed succeeds, and a stale cleanup never removes a newer registration;
     - a POST during registration, made deterministic with an unexported test hook between the registry insert and the `ok` write: the shim side reads `ok` first, then `notify`;
-    - removing a channel on disconnect.
+    - removing a channel on disconnect;
+    - with a fake session source (P-2): matching by parent PID only, the exact `session` and `sessionResolution` JSON, each failure reason, no lookup for an unknown channel or for the other operations, delivery while a lookup blocks, the subscription's time and cancellation, a disconnect or shutdown while waiting, and the event stream's first event, changes, reconnect, end on disconnect and on shutdown.
+  - **`session`:** parsing (an entry without `pid` never matches, broken JSON fails as a whole), classifying CLI failures, and the resolver's sharing, reuse, spacing and shutdown with millisecond intervals.
   - **`link`:** the frame codec (round trip, invalid JSON, oversized frame, unknown type).
   - **`shim`:**
     - the `initialize` result (capability and `instructions`);
@@ -64,6 +66,17 @@ Each test builds the binary and runs `serve` with a temporary socket path, a fre
 3. **Router starts late.** Start the shim first, then the router within the retry delay: the shim registers on its retry. A variant where the router never starts: the shim exits 1.
 4. **Duplicate ID.** A second shim with the same ID is rejected, retries once, then exits 1, while the first stays registered.
 
+P-2 ([session state](feature_design/p-2-session-state.md)). The fake `claude` is a script whose output, stderr, exit status and hang the test sets, and which records each call:
+
+5. **Main path with a session.** Scenario 1 also reads `/status`: the shim's parent (the test) is matched, omitted fields are `null`, an unknown status is passed through, and an entry without `pid` is ignored (AC-7 to AC-9).
+6. **Clear, then resume elsewhere.** Two shims, each under its own shell as a fake Claude Code process. The listing gives B's PID `S1` and A's `S2`: each channel reports its own process, and the router logged each shim's parent PID (AC-1).
+7. **Delivery during a failure.** With a hanging or missing CLI, a POST is `written` while `/status` waits, which then reports `claude_cli_timeout` within about 6 s or `claude_cli_not_found` (AC-12, AC-14, AC-18).
+8. **Event stream.** One stream through unchanged calls (no event), a change, a failure and a recovery. A reconnect after changes made meanwhile gets only the newest observation (AC-24 to AC-28).
+9. **Shutdown with a stream.** SIGTERM: the stream ends without a final event, `serve` exits 0 within the limit and removes the socket (AC-30).
+10. **No session details in logs.** A marker in a session name and one in the CLI's stderr never appear in the debug log; a CLI exiting 3 logs `session lookup failed` with `exit_status` 3 (AC-33).
+
+The CLI's own failure classification runs against the same script: a missing file, a name not on `PATH`, a non-executable file, a non-zero exit, broken JSON, and a hang past a short timeout (AC-12 to AC-14).
+
 ## Manual end-to-end smoke test with real Claude Code
 
 This can't be automated: it needs a signed-in Claude Code and confirming the development-channels warning.
@@ -73,6 +86,11 @@ This can't be automated: it needs a signed-in Claude Code and confirming the dev
 3. `GET /v1/channels/smoke_<uuid>/status` returns 200.
 4. POST `{"content":"Reply with the single word pong."}`, then poll the notification until `written`. The session shows `← yasdef_channel: …` and answers by itself.
 5. Record the answers to Q-1 and Q-2, and the startup notice's lines, in spec/README.md.
+
+### P-2 checks with real Claude Code
+
+- **R-1, main acceptance.** Window A with channel `a`: send one prompt, record `S1` from `/status`, run `/clear`, record `S2`. Run `claude --resume S1` in window B with channel `b`. Pass: `a` shows A's PID and `S2`, `b` shows B's PID and `S1`, both agreeing with `claude agents --json`.
+- **R-2, transitions.** Keep `curl -N …/events` open through a turn, a permission prompt, `/rename` and `/resume`. Pass: each state lasting over 2 s appears as an event with Claude Code's values.
 
 ## Coverage
 

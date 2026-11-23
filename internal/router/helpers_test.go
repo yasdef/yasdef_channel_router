@@ -140,6 +140,19 @@ func (f *fakeSessions) subscriptions() []*fakeSub {
 	return slices.Clone(f.subs)
 }
 
+// waitTaken waits until every subscription's snapshot has been taken.
+func (f *fakeSessions) waitTaken(t *testing.T) {
+	t.Helper()
+	require.Eventually(t, func() bool {
+		for _, sub := range f.subscriptions() {
+			if len(sub.slot) > 0 {
+				return false
+			}
+		}
+		return true
+	}, 5*time.Second, time.Millisecond)
+}
+
 // waitSubscribed waits until there are n subscriptions.
 func (f *fakeSessions) waitSubscribed(t *testing.T, n int) []*fakeSub {
 	t.Helper()

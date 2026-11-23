@@ -193,18 +193,20 @@ type routerProc struct {
 	*process
 	base   string
 	client *http.Client
+	claude *fakeClaude
 }
 
 func startRouter(t *testing.T, socket string) *routerProc {
 	t.Helper()
+	claude := newFakeClaude(t) // never the real claude
 	p := start(t, []string{
 		"serve", "--listen", "127.0.0.1:0", "--socket", socket, "--log-level", "debug",
-		"--claude-bin", newFakeClaude(t).bin, // never the real claude
+		"--claude-bin", claude.bin,
 	}, nil, nil, nil)
 	// The OS picks the port; the router logs it (F-3).
 	listen, ok := p.waitLog(t, "router started")["listen"].(string)
 	require.True(t, ok, "router started has no listen attribute")
-	return &routerProc{process: p, base: "http://" + listen, client: &http.Client{Timeout: waitTimeout}}
+	return &routerProc{process: p, base: "http://" + listen, client: &http.Client{Timeout: waitTimeout}, claude: claude}
 }
 
 func (r *routerProc) do(t *testing.T, method, path string, body any) (int, []byte) {
@@ -300,7 +302,25 @@ type shimProc struct {
 	messages chan rpcMessage
 }
 
+// startShim runs the shim as the test's child, so every such shim reports
+// the test's PID as its parent.
 func startShim(t *testing.T, id, socket string) *shimProc {
+	t.Helper()
+	return startShimProc(t, id, socket, false)
+}
+
+// startShimUnderParent runs the shim under its own shell, a fake Claude Code
+// process: the shim's parent PID is s.cmd.Process.Pid (D-14).
+func startShimUnderParent(t *testing.T, id, socket string) *shimProc {
+	t.Helper()
+	s := startShimProc(t, id, socket, true)
+	// When t.Context kills the shell, the shim lives on and holds stdout, which
+	// exec.Cmd.Wait waits for. Closing stdin makes it exit.
+	t.Cleanup(func() { _ = s.stdin.Close() })
+	return s
+}
+
+func startShimProc(t *testing.T, id, socket string, underShell bool) *shimProc {
 	t.Helper()
 	pr, pw := io.Pipe()
 	s := &shimProc{messages: make(chan rpcMessage, 64)}
@@ -309,6 +329,11 @@ func startShim(t *testing.T, id, socket string) *shimProc {
 		"YASDEF_ROUTER_SOCKET=" + socket,
 		"YASDEF_LOG_LEVEL=debug",
 	}, func(cmd *exec.Cmd) {
+		if underShell {
+			// "; exit" keeps sh from exec'ing the shim in its place.
+			cmd.Path = "/bin/sh"
+			cmd.Args = []string{"sh", "-c", `"$1" channel; exit $?`, "sh", binary}
+		}
 		cmd.Stdout = pw
 		stdin, err := cmd.StdinPipe()
 		require.NoError(t, err)

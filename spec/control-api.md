@@ -9,6 +9,7 @@ The exact schemas are in [openapi.yaml](../openapi.yaml) at the repository root.
 | `getHealth` | `GET /healthz` |
 | `getAllChannels` | `GET /v1/channels` |
 | `requestStatusByChannelId` | `GET /v1/channels/{channelId}/status` |
+| `subscribeToEventsByChannelId` | `GET /v1/channels/{channelId}/events` |
 | `notifyChannelByChannelId` | `POST /v1/channels/{channelId}/notifications` |
 | `getNotificationById` | `GET /v1/channels/{channelId}/notifications/{notificationId}` |
 
@@ -21,9 +22,9 @@ The operation names are the `operationId`s in `openapi.yaml`.
   - Requests whose `Host` isn't `localhost:<port>` or a loopback IP literal with the router's port (`127.0.0.0/8`, for example `127.0.0.1:<port>`, or `[::1]:<port>`) get 403 `forbidden_host`. This blocks DNS rebinding: an IP literal can't be rebound. Any loopback IP is accepted because `--listen` may be any loopback address (operations.md).
   - A POST whose `Content-Type` isn't `application/json` gets 415 `unsupported_media_type`. A browser can't send that content type cross-site without asking permission first, which the router never grants.
   - The router sends no CORS headers.
-- **JSON:** responses are `application/json; charset=utf-8`. Request bodies are decoded strictly: unknown fields get 400 `invalid_request`.
+- **JSON:** responses are `application/json; charset=utf-8`, except the event stream of `subscribeToEventsByChannelId` once it has started. Request bodies are decoded strictly: unknown fields get 400 `invalid_request`.
 - **Timestamps:** RFC 3339 in UTC with millisecond precision, for example `2026-10-04T14:05:09.123Z`.
-- **Error envelope**, used for every non-2xx response of the five operations and of the `Host` check. `code` is stable and meant for programs; `message` is for people. A path or method outside the five operations gets Go's plain-text `404` or `405` instead: no caller relies on it, and a mistyped route still fails visibly.
+- **Error envelope**, used for every non-2xx response of the six operations and of the `Host` check. `code` is stable and meant for programs; `message` is for people. A path or method outside the six operations gets Go's plain-text `404` or `405` instead: no caller relies on it, and a mistyped route still fails visibly.
 
   ```json
   { "error": { "code": "channel_not_found", "message": "channel implementer_… is not connected" } }
@@ -87,7 +88,25 @@ Returns the channel and the state Claude Code reports for the session behind it 
   These are values inside a 200, not API error codes. A failed lookup never falls back to an earlier session.
 - `idle` doesn't mean the work is done, and a matched session doesn't prove that Claude Code accepted the server as a channel.
 
-**Latency.** Lookups are shared: at most one `claude agents --json` call runs at a time, calls start at least 1 s apart, and a result is reused for 1 s. A channel only gets a result from a call that started after it registered. A status read therefore usually takes one call (0.1–0.5 s observed), plus up to 1 s for a new channel. With a hanging CLI it can take about 6 s, or about 12 s for a channel that registered during that call. To check only that a channel is connected, use `getAllChannels`: it never waits for the CLI, and neither do the other operations.
+**Latency.** Lookups are shared: at most one `claude agents --json` call runs at a time, calls start at least 1 s apart, and a result is reused for 1 s. A channel only gets a result from a call that started after it registered. A status read therefore usually takes one call (0.1–0.5 s observed), plus up to 1 s for a new channel. With a hanging CLI it can take about 6 s, or about 12 s for a channel that registered during that call. To check only that a channel is connected, use `getAllChannels`: it never waits for the CLI, and neither do the other operations except `subscribeToEventsByChannelId`.
+
+## subscribeToEventsByChannelId: `GET /v1/channels/{channelId}/events`
+
+Follows the same observation as `requestStatusByChannelId`, as a [server-sent event](https://html.spec.whatwg.org/multipage/server-sent-events.html) stream ([P-2](feature_design/p-2-session-state.md)). The response starts once the first observation exists, with the same wait as a status read. Until then an error is ordinary JSON: 404 `channel_not_found` if the channel isn't connected or disconnects meanwhile.
+
+Then: 200, `Content-Type: text/event-stream`, `Cache-Control: no-cache`. Each event is one `data` line holding the `session` and `sessionResolution` fields, followed by a blank line, with no event name and no ID:
+
+```text
+data: {"session":{"pid":51200,"sessionId":"e4c130d6-…","name":"implementer_0d9f…","kind":"interactive","status":"busy","state":null,"waitingFor":null,"startedAt":"2026-10-04T14:04:58.876Z"},"sessionResolution":{"resolvedBy":"pid","observedAt":"2026-10-04T14:05:21.011Z","error":null}}
+
+```
+
+- The first event is the current observation.
+- A later event is sent when any `session` field, `resolvedBy` or `error` differs from the last event on the stream. A newer `observedAt` alone sends nothing.
+- The router samples about once a second while a stream is open, so a change shorter than that can go unseen. A caller waiting for a `busy` → `idle` turn needs a timeout.
+- Nothing is replayed, and `Last-Event-ID` is ignored.
+- A stream sends nothing while nothing changes, possibly for minutes, and there is no heartbeat. Don't put a read or whole-request timeout on it (in Go, no `http.Client.Timeout`; in Python, no socket `timeout`). Bound it with a context or cancel it yourself. The router ends a stream by ending the response body.
+- The stream ends without a final event when the channel disconnects or the router stops. A stream belongs to one registration: if the same channel ID registers again, a new subscription sees it. On reconnect the caller gets the current observation, a 404, or a refused connection if the router stopped.
 
 ## notifyChannelByChannelId: `POST /v1/channels/{channelId}/notifications`
 
@@ -163,6 +182,7 @@ BASE=http://127.0.0.1:8790
 curl -s "$BASE/healthz"
 curl -s "$BASE/v1/channels"
 curl -s "$BASE/v1/channels/implementer_0d9f…/status"
+curl -sN "$BASE/v1/channels/implementer_0d9f…/events"
 curl -s -X POST -H 'Content-Type: application/json' \
      -d '{"content":"Reply with the single word pong."}' \
      "$BASE/v1/channels/implementer_0d9f…/notifications"

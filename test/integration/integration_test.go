@@ -5,7 +5,9 @@ package integration
 import (
 	"crypto/rand"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"os"
 	"testing"
 	"time"
 
@@ -15,7 +17,8 @@ import (
 
 const channelMethod = "notifications/claude/channel"
 
-// TestMainPath is scenario 1 in quality.md.
+// TestMainPath is scenario 1 in quality.md, with P-2's session fields
+// (AC-7 to AC-9).
 func TestMainPath(t *testing.T) {
 	t.Parallel()
 
@@ -25,6 +28,21 @@ func TestMainPath(t *testing.T) {
 	s := startShim(t, id, socket)
 	s.handshake(t)
 	r.waitChannel(t, id)
+
+	// P-2: a background entry without a pid is valid and never matches. The
+	// shim's parent is this test; its entry omits fields and has an unknown
+	// status.
+	r.claude.set(t, "stdout", fmt.Sprintf(
+		`[{"kind":"background","state":"blocked","name":"main_path"},`+
+			`{"pid":%d,"sessionId":"S1","name":"main_path","status":"pondering","startedAt":1795339658876}]`,
+		os.Getpid()))
+	o := r.observe(t, id)
+	requireSession(t, o, os.Getpid(), "S1")
+	assert.Equal(t, "pondering", *o.Session.Status, "passed through")
+	assert.Nil(t, o.Session.Kind, "omitted")
+	assert.Nil(t, o.Session.State, "omitted")
+	assert.Equal(t, "2026-11-22T09:27:38.876Z", *o.Session.StartedAt)
+	assert.Regexp(t, `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$`, o.SessionResolution.ObservedAt)
 
 	marker := "MARKER-" + rand.Text()
 	content := "Reply with the single word pong. " + marker

@@ -3,6 +3,7 @@ package router
 import (
 	"context"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/yasdef/yasdef_channel_router/internal/session"
@@ -34,10 +35,17 @@ type sessionResolutionJSON struct {
 	Error      *string `json:"error"`
 }
 
-// observationJSON is what /status adds to a channel's status.
+// observationJSON is what /status adds to a channel's status, and one event
+// of /events.
 type observationJSON struct {
 	Session           *sessionJSON          `json:"session"`
 	SessionResolution sessionResolutionJSON `json:"sessionResolution"`
+}
+
+// sameAs ignores observedAt: a newer observation alone is no change.
+func (o observationJSON) sameAs(other observationJSON) bool {
+	o.SessionResolution.ObservedAt = other.SessionResolution.ObservedAt
+	return reflect.DeepEqual(o, other)
 }
 
 // observationOf matches by the parent PID only (D-14). A failed call never

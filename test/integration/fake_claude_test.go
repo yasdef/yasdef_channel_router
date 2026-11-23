@@ -3,6 +3,9 @@
 package integration
 
 import (
+	"bytes"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -38,6 +41,23 @@ func newFakeClaude(t *testing.T) *fakeClaude {
 	f := &fakeClaude{dir: dir, bin: filepath.Join(dir, "claude")}
 	require.NoError(t, os.Symlink(fakeClaudePath, f.bin))
 	return f
+}
+
+// calls counts the script's runs.
+func (f *fakeClaude) calls(t *testing.T) int {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(f.dir, "calls"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return 0
+	}
+	require.NoError(t, err)
+	return bytes.Count(b, []byte("\n"))
+}
+
+// remove deletes one of the files the script serves.
+func (f *fakeClaude) remove(t *testing.T, name string) {
+	t.Helper()
+	require.NoError(t, os.Remove(filepath.Join(f.dir, name)))
 }
 
 // set replaces one of the files the script serves, atomically.

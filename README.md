@@ -16,7 +16,7 @@ To try it by hand, follow [QUICK_DEMO.md](QUICK_DEMO.md): from starting the rout
 Start with [spec/README.md](spec/README.md): purpose, scope, requirements, decisions, open questions.
 
 - [Architecture](spec/architecture.md)
-- [Control API](spec/control-api.md): `getAllChannels`, `requestStatusByChannelId`, `notifyChannelByChannelId`, `getNotificationById`, `getHealth`
+- [Control API](spec/control-api.md): `getAllChannels`, `requestStatusByChannelId`, `notifyChannelByChannelId`, `getNotificationById`, `subscribeToEventsByChannelId`, `getHealth`
 - [Channel shim: MCP contract and link protocol](spec/channel-shim.md)
 - [Operations: configuration, security, preflight checklist](spec/operations.md)
 - [Quality: tests, linting, gates](spec/quality.md)

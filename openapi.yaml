@@ -75,6 +75,36 @@ paths:
         "403": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
 
+  /v1/channels/{channelId}/events:
+    get:
+      operationId: subscribeToEventsByChannelId
+      tags: [channels]
+      summary: Follow the channel's Claude Code session as server-sent events
+      description: |
+        Starts once the first observation exists; until then errors are JSON. Each event is one
+        `data:` line holding a SessionObservation, then a blank line, with no event name or ID. The
+        first event is the current observation; later ones are sent only when the session,
+        resolvedBy or error changes. Nothing is replayed. The stream ends without a final event
+        when the channel disconnects or the router stops (spec/control-api.md). There is no
+        heartbeat: the stream is silent while nothing changes, so a client must not put a read
+        or request timeout on it.
+      parameters:
+        - $ref: "#/components/parameters/ChannelId"
+      responses:
+        "200":
+          description: Event stream; each event's data is a SessionObservation
+          headers:
+            Cache-Control:
+              schema: { type: string, enum: [no-cache] }
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: "Events of the form `data: <SessionObservation JSON>` followed by a blank line."
+              x-event-data: { $ref: "#/components/schemas/SessionObservation" }
+        "403": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+
   /v1/channels/{channelId}/notifications:
     post:
       operationId: notifyChannelByChannelId
@@ -191,6 +221,18 @@ components:
             written: { type: integer, minimum: 0 }
             failed: { type: integer, minimum: 0 }
             lastWrittenAt: { $ref: "#/components/schemas/NullableTimestamp" }
+        session:
+          oneOf:
+            - $ref: "#/components/schemas/Session"
+            - type: "null"
+        sessionResolution: { $ref: "#/components/schemas/SessionResolution" }
+
+    SessionObservation:
+      type: object
+      additionalProperties: false
+      description: One event of subscribeToEventsByChannelId; the same fields ChannelStatus carries.
+      required: [session, sessionResolution]
+      properties:
         session:
           oneOf:
             - $ref: "#/components/schemas/Session"

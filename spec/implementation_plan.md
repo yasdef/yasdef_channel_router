@@ -509,7 +509,7 @@ serves (FR-9 is the new subscription requirement) and where its tests live.
   - Spec, in the same change: control-api.md and `openapi.yaml`; FR-3, scope
     and glossary in README.md; the flow in architecture.md; troubleshooting
     for each reason in operations.md; the status line in `QUICK_DEMO.md`.
-- [ ] **`/events` streams the changes.** (AC-10, AC-22 to AC-30, AC-32;
+- [x] **`/events` streams the changes.** (AC-10, AC-22 to AC-30, AC-32;
       FR-8, FR-9)
   - Code: `handler` and `statusRecorder` in `internal/router/http.go`; new
     `events.go`, which reuses `observation.go`.
@@ -525,7 +525,7 @@ serves (FR-9 is the new subscription requirement) and where its tests live.
     operations; a new FR and SSE in scope in README.md; stream and shutdown
     in architecture.md; request logging in operations.md; the operation list
     in the root `README.md`.
-- [ ] **Integration tests through the real binary, with a fake `claude`.**
+- [x] **Integration tests through the real binary, with a fake `claude`.**
       (AC-1, AC-7 to AC-9, AC-12, AC-14, AC-18, AC-24 to AC-28, AC-30, AC-33;
       NFR-1)
   - Code: new `session_test.go` in `test/integration`, and a fake parent
@@ -539,7 +539,7 @@ serves (FR-9 is the new subscription requirement) and where its tests live.
   - Markers in a session name and in the CLI's stderr never reach the debug
     log, and a CLI that exits 3 logs exit_status 3 (AC-33).
   - Spec: the P-2 tests and manual checks in quality.md.
-- [ ] **`make ci` green**, before the manual checks.
+- [x] **`make ci` green**, before the manual checks.
 - [ ] **Manual checks with real Claude Code.** The agent prepares the
       commands; the user runs the windows and reports.
   - R-1, the main acceptance: after one prompt and `/clear` in A, and
