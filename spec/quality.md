@@ -89,6 +89,8 @@ This can't be automated: it needs a signed-in Claude Code and confirming the dev
 
 ### P-2 checks with real Claude Code
 
+They run by hand as experiment E5 in `review42_experiments` (its `TODO.md`).
+
 - **R-1, main acceptance.** Window A with channel `a`: send one prompt, record `S1` from `/status`, run `/clear`, record `S2`. Run `claude --resume S1` in window B with channel `b`. Pass: `a` shows A's PID and `S2`, `b` shows B's PID and `S1`, both agreeing with `claude agents --json`.
 - **R-2, transitions.** Keep `curl -N …/events` open through a turn, a permission prompt, `/rename` and `/resume`. Pass: each state lasting over 2 s appears as an event with Claude Code's values.
 

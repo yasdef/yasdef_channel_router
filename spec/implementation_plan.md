@@ -540,20 +540,16 @@ serves (FR-9 is the new subscription requirement) and where its tests live.
     log, and a CLI that exits 3 logs exit_status 3 (AC-33).
   - Spec: the P-2 tests and manual checks in quality.md.
 - [x] **`make ci` green**, before the manual checks.
-- [ ] **Manual checks with real Claude Code.** The agent prepares the
-      commands; the user runs the windows and reports.
-  - R-1, the main acceptance: after one prompt and `/clear` in A, and
-    `claude --resume S1` in B, A's channel reports A's PID and `S2`, agreeing
-    with `claude agents --json`.
-  - R-2: `/events` follows a turn, a permission prompt, `/rename` and
-    `/resume`: each state that lasts over 2 s appears.
-  - Record "Results (M7)" and the Claude Code version under NFR-3 in
-    README.md. Where reality differs from the design, update the design and
-    the spec in the same change.
+- **Manual checks with real Claude Code: moved to `review42_experiments`**
+  (decided by the user on 2026-11-23). R-1 and R-2 (quality.md) run there as
+  the first part of experiment E5 in its `TODO.md`, by hand. Their results
+  go into README.md as "Results (M7)", with the Claude Code version under
+  NFR-3.
 
-**Exit:** all 33 acceptance scenarios pass as the design's table assigns
-them (except AC-5's real check B-2, outside M7), R-1 and R-2 are recorded,
-the spec and `openapi.yaml` match the behaviour, and `make ci` is green.
+**Exit:** all 33 acceptance scenarios pass in the unit and integration tests
+the design's table assigns them, the spec and `openapi.yaml` match the
+behaviour, and `make ci` is green. The design's real Claude Code column
+(R-1, R-2, and AC-5's check B-2) is outside M7.
 
 Not part of M7: the design's
 [separate checks](feature_design/p-2-session-state.md#unverified-with-a-separate-check)

@@ -320,7 +320,7 @@ Unit tests inject snapshots or a command runner and never start a process. Integ
 | AC-32 | Router: guard table | — | — |
 | AC-33 | — | Markers searched in debug logs | — |
 
-Manual checks with the real shim and the development flag:
+Manual checks with the real shim and the development flag. They run as experiment E5 in `review42_experiments`, outside M7:
 
 - **R-1, main acceptance.** Launch A with a channel and send one prompt. Record `S1` from `/status`, run `/clear`, and record `S2`. Run `claude --resume S1` in B. `/status` for A's channel must show A's PID and `S2`, agreeing with `claude agents --json`.
 - **R-2, transitions.** Keep `curl -N` on `/events` through a turn, a permission prompt, `/rename` and `/resume`. Each state that lasts over 2 s appears as an event with Claude Code's values.
