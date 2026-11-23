@@ -109,6 +109,9 @@ func (r *Router) handle(h func(http.ResponseWriter, *http.Request) error) http.H
 		if err == nil {
 			return
 		}
+		if errors.Is(err, errNoResponse) {
+			panic(http.ErrAbortHandler) // recoverPanics lets it through
+		}
 		apiErr, ok := errors.AsType[*apiError](err)
 		if !ok {
 			r.logger.Error("request failed", slog.String("path", req.URL.Path), slog.Any("error", err))
@@ -184,13 +187,16 @@ func (s *statusRecorder) WriteHeader(status int) {
 func (r *Router) logRequests(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		start := time.Now()
-		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		// Status 0 means no response was sent (errNoResponse).
+		rec := &statusRecorder{ResponseWriter: w}
+		defer func() {
+			r.logger.Info("api request",
+				slog.String("method", req.Method),
+				slog.String("path", req.URL.Path),
+				slog.Int("status", rec.status),
+				slog.Duration("duration", time.Since(start)))
+		}()
 		next.ServeHTTP(rec, req)
-		r.logger.Info("api request",
-			slog.String("method", req.Method),
-			slog.String("path", req.URL.Path),
-			slog.Int("status", rec.status),
-			slog.Duration("duration", time.Since(start)))
 	})
 }
 

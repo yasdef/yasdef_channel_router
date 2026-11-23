@@ -69,9 +69,24 @@ Claude Code: <channel source="yasdef_channel">content</channel>
 
 The record is created **before** the frame is written, so a fast `ack` always finds it.
 
+### Status with the session (P-2)
+
+```
+coordinator ── GET /v1/channels/X/status ──▶ router
+router: look up X (404 if absent)
+router ── Subscribe(after: X's connectedAt) ──▶ session resolver
+          a result under 1 s old, else the next call (claude agents --json)
+router: wait for the first snapshot, X's removal (404), or the client leaving or shutdown (no response)
+router: entry with pid == X's ppid → session; no entry → no_matching_session; failed call → its reason
+router: read X's counters, cancel the subscription
+router ── 200 {channel, notifications, session, sessionResolution} ──▶ coordinator
+```
+
+Only this operation waits for the resolver. Notify, the channel list and `/healthz` never do, so delivery keeps working while `claude` hangs or is missing.
+
 ### Disconnect
 
-When the session ends, Claude Code closes the shim's stdin and the shim exits. The router's reader sees EOF on the link, removes X from the registry, and marks X's notifications still in `sent` as `failed{channel_lost}`. The same happens for any link error.
+When the session ends, Claude Code closes the shim's stdin and the shim exits. The router's reader sees EOF on the link, removes X from the registry, and marks X's notifications still in `sent` as `failed{channel_lost}`. The same happens for any link error. Removal also closes the channel's `done` signal, so a status request still waiting for X gets 404.
 
 Two rules keep reconnecting and duplicate rejection (D-8) from conflicting:
 
@@ -158,9 +173,9 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 
 | Object | File | Role |
 |---|---|---|
-| `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout. |
-| HTTP API | http.go, api.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five handlers. |
-| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), and its counters. |
+| `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout, and the `SessionSource` (the session resolver, a fake in tests). |
+| HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five handlers. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields, and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
+| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. |
 | `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
 
@@ -209,10 +224,16 @@ How the shim ends:
 4. `readAcks` (router, link.go) applies it through `records.ack` (records.go): `written`, or `failed{shim_error}` for an ack with an error. With no ack, the timer makes it `failed{timeout}`.
 5. The coordinator reads the state with `getNotificationById`.
 
+### Status through the code
+
+1. `requestStatusByChannelID` (router, api.go) looks the channel up and subscribes with its `connectedAt`.
+2. `nextObservation` (observation.go) waits for the snapshot, the channel's `done`, or the request's end.
+3. `observationOf` matches the channel's `ppid` with `Snapshot.Find` (session, snapshot.go). The handler then reads the counters and writes the response; returning cancels the subscription.
+
 ### Disconnect through the code
 
 1. The shim exits, which closes its end of the link.
-2. `readAcks` sees EOF, and `serveLink` cleans up: `registry.remove` (only if the ID still maps to this registration), close the link, then `records.failPending`, which turns the channel's records still in `sent` into `failed{channel_lost}`.
+2. `readAcks` sees EOF, and `serveLink` cleans up: `registry.remove` (only if the ID still maps to this registration, which also closes `done`), close the link, then `records.failPending`, which turns the channel's records still in `sent` into `failed{channel_lost}`.
 
 ## Package layout (planned)
 

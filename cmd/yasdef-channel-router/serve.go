@@ -127,11 +127,16 @@ func checkLoopback(addr string) error {
 // startup and Shutdown). It returns an error if a listener can't be bound or
 // fails while serving.
 func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
-	r, err := router.New(router.Config{Version: version, Logger: logger, AckTimeout: cfg.ackTimeout})
+	sessions, err := newSessionResolver(cfg.claudeBin, logger)
 	if err != nil {
 		return err
 	}
-	sessions, err := newSessionResolver(cfg.claudeBin, logger)
+	r, err := router.New(router.Config{
+		Version:    version,
+		Logger:     logger,
+		AckTimeout: cfg.ackTimeout,
+		Sessions:   sessions,
+	})
 	if err != nil {
 		return err
 	}

@@ -488,7 +488,7 @@ serves (FR-9 is the new subscription requirement) and where its tests live.
   - Tests: the flag's default and empty value (`TestParseServeFlags`),
     startup and shutdown without `claude` (`TestServeStopsCleanly`).
   - Spec: the flag and the Claude configuration directory in operations.md.
-- [ ] **`/status` returns the session or the reason.** (AC-1 to AC-11,
+- [x] **`/status` returns the session or the reason.** (AC-1 to AC-11,
       AC-15 to AC-18, AC-21 to AC-23, AC-31; FR-3, FR-8)
   - Code: `Config` and `New` in `internal/router/router.go`;
     `registry.register` and `registry.remove` (the `done` signal);

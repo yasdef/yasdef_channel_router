@@ -33,12 +33,14 @@ Choose **I am using this for local development** in the warning, and wait until 
 **4. Send a prompt** (terminal C):
 
 ```sh
-curl -s http://127.0.0.1:8790/v1/channels/demo/status     # 200: the channel is connected
+curl -s http://127.0.0.1:8790/v1/channels/demo/status     # 200, with "session":{"pid":…,"status":"idle",…}
 curl -s -X POST -H "Content-Type: application/json" \
   -d '{"content":"Reply with the single word pong."}' \
   http://127.0.0.1:8790/v1/channels/demo/notifications    # 202, prints a notificationId
 curl -s http://127.0.0.1:8790/v1/channels/demo/notifications/<notificationId>   # "state":"written"
 ```
+
+The status names terminal B's Claude Code process and its state. If `session` is `null`, `sessionResolution.error` says why (spec/control-api.md).
 
 Without any typing, terminal B shows `← yasdef_channel: Reply with the single word pong.` and Claude answers "pong". `written` means the shim wrote the event to Claude Code; Claude Code doesn't acknowledge it, so the session window is the confirmation.
 

@@ -49,19 +49,45 @@ Lists the connected channels, oldest first. A disconnected channel isn't listed;
 
 ## requestStatusByChannelId: `GET /v1/channels/{channelId}/status`
 
-Returns 200, or 404 `channel_not_found` if the channel isn't connected.
+Returns the channel and the state Claude Code reports for the session behind it ([P-2](feature_design/p-2-session-state.md)). Returns 200, or 404 `channel_not_found` if the channel isn't connected, including when it disconnects while the request waits.
 
 ```json
 200 {
   "channelId": "implementer_0d9f…",
   "connectedAt": "2026-10-04T14:05:01.002Z",
   "shimPid": 51234,
-  "notifications": { "sent": 1, "written": 1, "failed": 0, "lastWrittenAt": "2026-10-04T14:05:20.305Z" }
+  "notifications": { "sent": 1, "written": 1, "failed": 0, "lastWrittenAt": "2026-10-04T14:05:20.305Z" },
+  "session": {
+    "pid": 51200,
+    "sessionId": "e4c130d6-0b1a-4c55-9d0e-2f6a8b7c9d10",
+    "name": "implementer_0d9f…",
+    "kind": "interactive",
+    "status": "idle",
+    "state": null,
+    "waitingFor": null,
+    "startedAt": "2026-10-04T14:04:58.876Z"
+  },
+  "sessionResolution": { "resolvedBy": "pid", "observedAt": "2026-10-04T14:05:24.030Z", "error": null }
 }
 ```
 
-- `sent` counts every notification sent to this channel, `written` and `failed` count those outcomes, and the difference is still awaiting an `ack`.
-- The status covers the channel only. Whether the Claude session is busy or idle comes from `claude agents --json`; adding it here is a later candidate.
+- `sent` counts every notification sent to this channel, `written` and `failed` count those outcomes, and the difference is still awaiting an `ack`. The counters are read after the session lookup, so they are current when the response is sent.
+- `session` is the `claude agents --json` entry whose `pid` is the shim's parent process (D-14). The session ID, name and channel ID are not used for matching, so `/clear`, `/resume` and `/rename` need no special handling.
+- A matched `session` always has all eight fields. `pid` is an integer, any other field the CLI omits is `null`, and `kind`, `status`, `state` and `waitingFor` are passed through as strings, known or not. `startedAt` is when the process started; `/clear` doesn't change it.
+- `sessionResolution.observedAt` is when that `claude agents --json` call started. `resolvedBy` is `pid` with `error: null`, or `none` with `session: null` and one of these errors:
+
+  | `error` | When |
+  |---|---|
+  | `no_matching_session` | The call succeeded and no entry has the parent's PID. It doesn't prove the session exited |
+  | `claude_cli_not_found` | `--claude-bin` doesn't exist or isn't on the router's `PATH` |
+  | `claude_cli_failed` | It couldn't be started for another reason, or didn't exit with status 0 |
+  | `claude_cli_timeout` | It didn't finish within 5 s |
+  | `unparseable_output` | Its output can't be parsed. Every channel then reports it |
+
+  These are values inside a 200, not API error codes. A failed lookup never falls back to an earlier session.
+- `idle` doesn't mean the work is done, and a matched session doesn't prove that Claude Code accepted the server as a channel.
+
+**Latency.** Lookups are shared: at most one `claude agents --json` call runs at a time, calls start at least 1 s apart, and a result is reused for 1 s. A channel only gets a result from a call that started after it registered. A status read therefore usually takes one call (0.1–0.5 s observed), plus up to 1 s for a new channel. With a hanging CLI it can take about 6 s, or about 12 s for a channel that registered during that call. To check only that a channel is connected, use `getAllChannels`: it never waits for the CLI, and neither do the other operations.
 
 ## notifyChannelByChannelId: `POST /v1/channels/{channelId}/notifications`
 

@@ -51,6 +51,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 - Many concurrent channels, one per Claude Code session.
 - One-way delivery: router → session.
 - The control API operations `getHealth`, `getAllChannels`, `requestStatusByChannelId`, `notifyChannelByChannelId`, and `getNotificationById`.
+- The state Claude Code reports for each channel's session, from `claude agents --json`, matched by the shim's parent process (P-2, D-14).
 - Runs on macOS and Linux.
 
 **Selected for the coordinator PoC after the MVP:** client subcommands for managing Claude Code sessions (D-12). The PoC must be able to resume a completed conversation by its Claude Code session ID and to launch a new session with a caller-selected model.
@@ -62,7 +63,6 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 - A metrics endpoint and an event stream (SSE).
 - Windows (named pipes).
 - Claude Code's allowlisted `--channels` mode.
-- Claude session status (busy/idle) from `claude agents --json` in `requestStatusByChannelId`.
 - **Shim reconnects with exponential backoff.** The MVP retries once, see D-7.
 - Heartbeats to detect hung shims.
 - Idempotency keys.
@@ -81,6 +81,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | Link | The Unix-socket connection between a shim and the router. |
 | Notification | One request to deliver content to one channel, tracked from `sent` to `written` or `failed`. |
 | Coordinator | Any program that calls the control API. |
+| Session | The Claude Code session behind a channel: the `claude agents --json` entry whose `pid` is the shim's parent process (D-14). Its session ID and name can change while the channel stays. |
 
 ## Requirements
 
@@ -90,12 +91,12 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 |---|---|
 | FR-1 | After its MCP handshake, a shim registers with the router under its channel ID. The router rejects an ID already held by a connected shim. |
 | FR-2 | `getAllChannels` lists the connected channels. |
-| FR-3 | `requestStatusByChannelId` returns one channel's status: when it connected, the shim's PID, and its notification counters. |
+| FR-3 | `requestStatusByChannelId` returns one channel's status: when it connected, the shim's PID, its notification counters, and the state Claude Code reports for its session, or why that can't be reported. It waits for a `claude agents --json` result taken after the channel registered ([P-2](feature_design/p-2-session-state.md)). |
 | FR-4 | `notifyChannelByChannelId` is asynchronous. It sends the content to the channel's shim and returns 202 with a notification ID. The notification then becomes `written` when the shim acknowledges it, or `failed`. Sequential calls are delivered in order. Delivery is at most once, with no retries. |
 | FR-5 | `getNotificationById` returns the current state of a notification. |
 | FR-6 | `getHealth` reports that the router is running, so a preflight check can confirm it. |
 | FR-7 | Shim connection rule (D-7): if the router can't be reached or the connection drops, the shim waits 5 s and tries once more; if that fails, the shim exits. |
-| FR-8 | When a shim's connection closes, its channel is removed at once, and its notifications still in `sent` become `failed: channel_lost`. |
+| FR-8 | When a shim's connection closes, its channel is removed at once, and its notifications still in `sent` become `failed: channel_lost`. A status request still waiting for that channel gets `channel_not_found`. |
 
 ### Non-functional
 
@@ -104,7 +105,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 | NFR-1 Security | The HTTP API binds a loopback address only. It checks the `Host` header against DNS rebinding and requires `Content-Type: application/json` on POST; together these stop web pages from injecting prompts. The link socket is mode 0600 inside a 0700 directory. Notification content is never logged. This assumes a single-user machine (D-2). |
 | NFR-2 Robustness | The request body is at most 64 KiB and a link frame at most 1 MiB. At most 1000 notification records are kept. At most one `claude agents --json` call runs at a time, at most one starts per second, and each is limited to 5 s plus 1 s to close its output (P-2). Shutdown on SIGINT and SIGTERM is graceful. |
 | NFR-3 Compatibility | Targets Claude Code 2.1.287; M0 ran on 2.1.289 and the M5 smoke test on 2.1.318. The shim must never negotiate MCP protocol revision `2026-07-28`; the SDK's `SupportedProtocolVersions` option enforces this (D-4, channel-shim.md). |
-| NFR-4 Observability | Structured logs carrying `channel_id` and `notification_id`. Every API error has a stable machine-readable code. |
+| NFR-4 Observability | Structured logs carrying `channel_id` and `notification_id`. Every request is logged, with status 0 when it ended without a response. Every API error has a stable machine-readable code. |
 | NFR-5 Quality | The gates in [quality.md](quality.md) pass. |
 
 ## Decisions

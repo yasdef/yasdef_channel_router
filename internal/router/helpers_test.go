@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yasdef/yasdef_channel_router/internal/link"
+	"github.com/yasdef/yasdef_channel_router/internal/session"
 )
 
 // testAckTimeout is long enough that only the timeout tests see one.
@@ -52,11 +54,110 @@ func (b *syncBuffer) String() string {
 	return b.buf.String()
 }
 
+// fakeSessions is the router tests' session source. It answers each
+// subscription at once with its current listing, unless held.
+type fakeSessions struct {
+	mu      sync.Mutex
+	entries []session.Entry
+	failure session.Reason
+	held    bool
+	stopped bool
+	subs    []*fakeSub
+}
+
+type fakeSub struct {
+	ctx   context.Context //nolint:containedctx // recorded to check cancellation
+	after time.Time
+	slot  chan session.Snapshot
+}
+
+func (f *fakeSessions) Subscribe(ctx context.Context, after time.Time) <-chan session.Snapshot {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sub := &fakeSub{ctx: ctx, after: after, slot: make(chan session.Snapshot, 1)}
+	f.subs = append(f.subs, sub)
+	switch {
+	case f.stopped:
+		close(sub.slot)
+	case !f.held:
+		sub.slot <- f.snapshot()
+	}
+	return sub.slot
+}
+
+func (f *fakeSessions) snapshot() session.Snapshot {
+	return session.Snapshot{ObservedAt: time.Now(), Entries: f.entries, Failure: f.failure}
+}
+
+// list sets a successful listing.
+func (f *fakeSessions) list(entries ...session.Entry) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries, f.failure = entries, ""
+}
+
+// fail makes the next snapshots failures.
+func (f *fakeSessions) fail(reason session.Reason) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.entries, f.failure = nil, reason
+}
+
+// hold leaves new subscriptions waiting until publish or stop.
+func (f *fakeSessions) hold() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.held = true
+}
+
+// publish sends the current listing to every subscription, held or not.
+func (f *fakeSessions) publish() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, sub := range f.subs {
+		select {
+		case <-sub.slot:
+		default:
+		}
+		sub.slot <- f.snapshot()
+	}
+}
+
+// stop closes every subscription, as a stopping session.Resolver does.
+func (f *fakeSessions) stop() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.stopped = true
+	for _, sub := range f.subs {
+		close(sub.slot)
+	}
+	f.subs = nil
+}
+
+func (f *fakeSessions) subscriptions() []*fakeSub {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.subs)
+}
+
+// waitSubscribed waits until there are n subscriptions.
+func (f *fakeSessions) waitSubscribed(t *testing.T, n int) []*fakeSub {
+	t.Helper()
+	require.Eventually(t, func() bool { return len(f.subscriptions()) == n }, 5*time.Second, time.Millisecond)
+	return f.subscriptions()
+}
+
+// entry is a listed session with a PID and a session ID.
+func entry(pid int, sessionID string) session.Entry {
+	return session.Entry{PID: &pid, SessionID: &sessionID}
+}
+
 type testRouter struct {
 	*Router
 	socket string
 	api    *httptest.Server
 	logs   *syncBuffer
+	source *fakeSessions
 }
 
 // startRouter runs a router with its link listener and API until the test
@@ -64,10 +165,12 @@ type testRouter struct {
 func startRouter(t *testing.T, ackTimeout time.Duration, configure func(*Router)) *testRouter {
 	t.Helper()
 	logs := &syncBuffer{}
+	source := &fakeSessions{}
 	r, err := New(Config{
 		Version:    "test",
 		Logger:     slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
 		AckTimeout: ackTimeout,
+		Sessions:   source,
 	})
 	require.NoError(t, err)
 	if configure != nil {
@@ -87,7 +190,7 @@ func startRouter(t *testing.T, ackTimeout time.Duration, configure func(*Router)
 		cancel()
 		require.NoError(t, <-served)
 	})
-	return &testRouter{Router: r, socket: path, api: api, logs: logs}
+	return &testRouter{Router: r, socket: path, api: api, logs: logs, source: source}
 }
 
 // call sends a request to the API and returns the status and the body.
@@ -187,11 +290,20 @@ func dialShim(t *testing.T, path string) *fakeShim {
 	return &fakeShim{conn: conn, enc: link.NewEncoder(conn), dec: link.NewDecoder(conn)}
 }
 
+// testPPID is the parent PID connectShim reports.
+const testPPID = 4200
+
 // connectShim registers channelID and returns once the shim has read ok.
 func connectShim(t *testing.T, path, channelID string) *fakeShim {
 	t.Helper()
+	return connectShimUnder(t, path, channelID, testPPID)
+}
+
+// connectShimUnder is connectShim for a shim whose parent is ppid.
+func connectShimUnder(t *testing.T, path, channelID string, ppid int) *fakeShim {
+	t.Helper()
 	s := dialShim(t, path)
-	s.send(t, link.Hello{ChannelID: channelID, PID: 4242, PPID: 4200})
+	s.send(t, link.Hello{ChannelID: channelID, PID: 4242, PPID: ppid})
 	require.Equal(t, link.OK{}, s.read(t))
 	return s
 }

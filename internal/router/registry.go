@@ -19,6 +19,8 @@ type channel struct {
 	connectedAt time.Time
 	link        *linkConn
 	seq         uint64 // registration order; set by the registry
+	// done is closed when the registry removes the channel.
+	done chan struct{}
 
 	mu    sync.Mutex
 	stats channelStats
@@ -43,6 +45,15 @@ func (c *channel) countOutcome(state string, at time.Time) {
 		c.stats.lastWrittenAt = at
 	} else {
 		c.stats.failed++
+	}
+}
+
+func (c *channel) removed() bool {
+	select {
+	case <-c.done:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -74,17 +85,20 @@ func (r *registry) register(ch *channel) error {
 	}
 	r.lastSeq++
 	ch.seq = r.lastSeq
+	ch.done = make(chan struct{})
 	r.channels[ch.id] = ch
 	return nil
 }
 
 // remove deletes ch's ID only while it still maps to ch, so a stale cleanup
-// never removes a newer registration (architecture.md, Disconnect).
+// never removes a newer registration (architecture.md, Disconnect). It is the
+// one place that closes ch.done.
 func (r *registry) remove(ch *channel) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.channels[ch.id] == ch {
 		delete(r.channels, ch.id)
+		close(ch.done)
 	}
 }
 

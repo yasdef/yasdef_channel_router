@@ -229,7 +229,7 @@ func TestNotifyDuringRegistration(t *testing.T) {
 func TestServeLinksStopsOnCancel(t *testing.T) {
 	t.Parallel()
 
-	r, err := New(Config{AckTimeout: testAckTimeout, Logger: slog.New(slog.DiscardHandler)})
+	r, err := New(Config{AckTimeout: testAckTimeout, Logger: slog.New(slog.DiscardHandler), Sessions: &fakeSessions{}})
 	require.NoError(t, err)
 	path := socketPath(t)
 	ln, err := Listen(t.Context(), path)

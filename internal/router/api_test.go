@@ -42,11 +42,13 @@ func keys(t *testing.T, body []byte) []string {
 	return ks
 }
 
-func TestNewRejectsAckTimeout(t *testing.T) {
+func TestNewValidates(t *testing.T) {
 	t.Parallel()
 
-	_, err := New(Config{})
+	_, err := New(Config{Sessions: &fakeSessions{}})
 	require.ErrorIs(t, err, errInvalidAckTimeout)
+	_, err = New(Config{AckTimeout: testAckTimeout})
+	require.ErrorIs(t, err, errNoSessions)
 }
 
 func TestGetHealth(t *testing.T) {
@@ -91,7 +93,9 @@ func TestRequestStatusByChannelID(t *testing.T) {
 	s := connectShim(t, tr.socket, "a")
 	status, body = tr.call(t, http.MethodGet, "/v1/channels/a/status", "")
 	require.Equal(t, http.StatusOK, status)
-	assert.Equal(t, []string{"channelId", "connectedAt", "notifications", "shimPid"}, keys(t, body))
+	assert.Equal(t, []string{
+		"channelId", "connectedAt", "notifications", "session", "sessionResolution", "shimPid",
+	}, keys(t, body))
 	got := decode[channelStatusJSON](t, body)
 	assert.Equal(t, countersJSON{}, got.Notifications)
 
@@ -396,7 +400,7 @@ func TestHostGuard(t *testing.T) {
 func TestHostGuardWithoutLocalAddr(t *testing.T) {
 	t.Parallel()
 
-	r, err := New(Config{AckTimeout: testAckTimeout})
+	r, err := New(Config{AckTimeout: testAckTimeout, Sessions: &fakeSessions{}})
 	require.NoError(t, err)
 	w := httptest.NewRecorder()
 	r.handler().ServeHTTP(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:8790/healthz", http.NoBody))
@@ -406,7 +410,7 @@ func TestHostGuardWithoutLocalAddr(t *testing.T) {
 func TestRecoverPanics(t *testing.T) {
 	t.Parallel()
 
-	r, err := New(Config{AckTimeout: testAckTimeout})
+	r, err := New(Config{AckTimeout: testAckTimeout, Sessions: &fakeSessions{}})
 	require.NoError(t, err)
 	h := r.recoverPanics(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { panic("boom") }))
 
@@ -445,7 +449,7 @@ func TestContentNeverLogged(t *testing.T) {
 func TestServeAPI(t *testing.T) {
 	t.Parallel()
 
-	r, err := New(Config{Version: "test", AckTimeout: testAckTimeout, Logger: slog.New(slog.DiscardHandler)})
+	r, err := New(Config{Version: "test", AckTimeout: testAckTimeout, Logger: slog.New(slog.DiscardHandler), Sessions: &fakeSessions{}})
 	require.NoError(t, err)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")

@@ -26,16 +26,19 @@ func TestRegistryRemove(t *testing.T) {
 	reg := newRegistry()
 	old := &channel{id: "a"}
 	require.NoError(t, reg.register(old))
+	assert.False(t, old.removed())
 	reg.remove(old)
 	_, ok := reg.get("a")
 	require.False(t, ok)
+	assert.True(t, old.removed())
 
 	newer := &channel{id: "a"}
 	require.NoError(t, reg.register(newer), "the ID is free again")
-	reg.remove(old) // a stale cleanup
+	reg.remove(old) // a stale cleanup, which must not close done again
 	got, ok := reg.get("a")
 	require.True(t, ok)
 	assert.Same(t, newer, got)
+	assert.False(t, newer.removed())
 }
 
 func TestRegistryListOldestFirst(t *testing.T) {

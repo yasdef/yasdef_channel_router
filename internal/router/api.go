@@ -2,6 +2,7 @@ package router
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -62,17 +63,28 @@ type countersJSON struct {
 	LastWrittenAt *string `json:"lastWrittenAt"`
 }
 
+// channelStatusJSON alone carries the session: GET /v1/channels never waits
+// for the CLI.
 type channelStatusJSON struct {
 	channelJSON
 	Notifications countersJSON `json:"notifications"`
+	observationJSON
 }
 
+// requestStatusByChannelID waits for a snapshot taken after the channel
+// registered, so a new channel never gets an older answer (P-2).
 func (r *Router) requestStatusByChannelID(w http.ResponseWriter, req *http.Request) error {
 	ch, err := r.lookupChannel(req)
 	if err != nil {
 		return err
 	}
-	stats := ch.snapshot()
+	ctx, cancel := context.WithCancel(req.Context())
+	defer cancel()
+	s, err := nextObservation(ctx, ch, r.sessions.Subscribe(ctx, ch.connectedAt))
+	if err != nil {
+		return err
+	}
+	stats := ch.snapshot() // after the wait, so the counters are current
 	out := channelStatusJSON{
 		channelJSON: channelJSONOf(ch),
 		Notifications: countersJSON{
@@ -80,6 +92,7 @@ func (r *Router) requestStatusByChannelID(w http.ResponseWriter, req *http.Reque
 			Written: stats.written,
 			Failed:  stats.failed,
 		},
+		observationJSON: observationOf(s, ch.ppid),
 	}
 	if !stats.lastWrittenAt.IsZero() {
 		out.Notifications.LastWrittenAt = new(formatTime(stats.lastWrittenAt))
@@ -193,9 +206,13 @@ func (r *Router) lookupChannel(req *http.Request) (*channel, error) {
 	id := req.PathValue("channelId")
 	ch, ok := r.channels.get(id)
 	if !ok {
-		return nil, &apiError{code: codeChannelNotFound, message: "channel " + id + " is not connected"}
+		return nil, channelNotFound(id)
 	}
 	return ch, nil
+}
+
+func channelNotFound(id string) *apiError {
+	return &apiError{code: codeChannelNotFound, message: "channel " + id + " is not connected"}
 }
 
 func formatTime(t time.Time) string {

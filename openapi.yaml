@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: yasdef_channel_router control API
-  version: 1.0.0-draft.2
+  version: 1.0.0-draft.3
   summary: Push prompts into running Claude Code sessions through Claude Code Channels.
   description: |
     Local control API of yasdef_channel_router. Behaviour and semantics are specified in
@@ -59,7 +59,11 @@ paths:
     get:
       operationId: requestStatusByChannelId
       tags: [channels]
-      summary: Status of one connected channel
+      summary: Status of one connected channel and its Claude Code session
+      description: |
+        Waits for a `claude agents --json` result from a call that started after the channel
+        registered; usually one call, about 6 s with a hanging CLI (spec/control-api.md, Latency).
+        A channel that disconnects meanwhile gives 404.
       parameters:
         - $ref: "#/components/parameters/ChannelId"
       responses:
@@ -173,7 +177,7 @@ components:
     ChannelStatus:
       type: object
       additionalProperties: false
-      required: [channelId, connectedAt, shimPid, notifications]
+      required: [channelId, connectedAt, shimPid, notifications, session, sessionResolution]
       properties:
         channelId: { $ref: "#/components/schemas/ChannelId" }
         connectedAt: { $ref: "#/components/schemas/Timestamp" }
@@ -187,6 +191,52 @@ components:
             written: { type: integer, minimum: 0 }
             failed: { type: integer, minimum: 0 }
             lastWrittenAt: { $ref: "#/components/schemas/NullableTimestamp" }
+        session:
+          oneOf:
+            - $ref: "#/components/schemas/Session"
+            - type: "null"
+        sessionResolution: { $ref: "#/components/schemas/SessionResolution" }
+
+    Session:
+      type: object
+      additionalProperties: false
+      description: |
+        The `claude agents --json` entry whose pid is the shim's parent process (decision D-14).
+        Fields the CLI omits are null; string values are passed through unchanged.
+      required: [pid, sessionId, name, kind, status, state, waitingFor, startedAt]
+      properties:
+        pid: { type: integer }
+        sessionId: { type: [string, "null"] }
+        name: { type: [string, "null"] }
+        kind: { type: [string, "null"], examples: [interactive] }
+        status: { type: [string, "null"], examples: [busy, idle, waiting] }
+        state: { type: [string, "null"] }
+        waitingFor: { type: [string, "null"] }
+        startedAt:
+          allOf: [{ $ref: "#/components/schemas/NullableTimestamp" }]
+          description: When the session's process started.
+
+    SessionResolution:
+      type: object
+      additionalProperties: false
+      required: [resolvedBy, observedAt, error]
+      properties:
+        resolvedBy:
+          type: string
+          enum: [pid, none]
+          description: pid with error null and a session; none with an error and session null.
+        observedAt:
+          allOf: [{ $ref: "#/components/schemas/Timestamp" }]
+          description: When the `claude agents --json` call started.
+        error:
+          type: [string, "null"]
+          enum:
+            - no_matching_session
+            - claude_cli_not_found
+            - claude_cli_failed
+            - claude_cli_timeout
+            - unparseable_output
+            - null
 
     NotifyRequest:
       type: object

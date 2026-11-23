@@ -60,7 +60,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
   - `router started` and `router stopping`
   - `channel registered`, `channel removed`, and `channel rejected`
   - `notification sent`, `notification written`, and `notification failed`
-  - every API request, with method, path, status, and duration
+  - every API request, with method, path, status, and duration. Status 0 means the request ended without a response: its client left, or the router stopped while it waited for a session lookup.
 - Logged at `warn`: `session lookup failed`, when the failure's `reason` changes, with the CLI's `exit_status` if it exited. The CLI's output and stderr are never logged.
 
 ## Exit codes
@@ -91,4 +91,9 @@ A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next
 | Notification `written`, but Claude does nothing | The server isn't registered as a channel: the development-channels flag is missing, or `server:` names something else. Claude Code drops the event silently, and `/mcp` still shows the server as connected (M0, Q-2) | The startup notice in the session window. The session transcript `~/.claude/projects/<cwd>/<session-id>.jsonl` has no `queue-operation` `enqueue` entry for the event (an internal format; see "Results (M0)" in README.md) |
 | Notification `written`, but nothing happens in a `claude -p` session | Headless `-p` mode doesn't register a server loaded with the development flag as a channel, with or without a terminal (M0, E-7) | Run the session interactively; the router serves interactive sessions only |
 | The session shows "Channel messages from "yasdef_channel" are unavailable: this connection's protocol version has no channel delivery path" | The shim negotiated MCP `2026-07-28`, so the binary the session runs lacks the D-4 restriction | Which binary the session's MCP config starts, and its `version` output; a build with D-4 never negotiates that version |
+| Status shows `session: null` with `no_matching_session` | The shim's parent process isn't in `claude agents --json`. The router may see another Claude Code configuration directory than the session, or Claude Code didn't start the shim directly. It doesn't prove the session exited | `claude agents --json` in the router's environment; `ps -o ppid= -p <shimPid>` against the listed `pid` |
+| Status shows `claude_cli_not_found` | `--claude-bin` doesn't exist or isn't on the router's `PATH`. Delivery still works | `command -v claude` in the router's environment, or pass an absolute path |
+| Status shows `claude_cli_failed` | `claude agents --json` couldn't be started, or exited non-zero | Run it by hand in the router's environment; the router's `session lookup failed` line has `exit_status` |
+| Status shows `claude_cli_timeout`, or `/status` takes about 6 s | `claude agents --json` ran past 5 s | Run it by hand and time it. `GET /v1/channels` checks the connection without waiting for it |
+| Status shows `unparseable_output` for every channel | The output isn't the JSON list the router expects, for example after a Claude Code change | Run it by hand; compare with the Claude Code version under NFR-3 in README.md |
 | Notification `failed: timeout` | The shim is alive but not answering | `claude --debug …`, then `~/.claude/debug/<session-id>.txt` |
