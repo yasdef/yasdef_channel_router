@@ -26,7 +26,8 @@ The router reports state. The caller decides what it means: `idle` doesn't mean 
 
 | Topic | Where it belongs |
 |---|---|
-| Launching, resuming, waiting for and stopping sessions | [P-3](../proposals.md#p-3-the-coordinators-building-blocks-in-the-router-in-go). It can resume by the `sessionId` reported here |
+| Launching, resuming and stopping sessions | [P-3a](../proposals.md#p-3a-session-lifecycle-commands). It can resume by the `sessionId` reported here |
+| Waiting for sessions | [P-3b](../proposals.md#p-3b-the-coordinators-flow-building-blocks) |
 | `serve --detach` and `stop` | [P-4](../proposals.md#p-4-a-detached-mode-for-the-router-serve---detach). It relies on the stream shutdown defined here |
 | Running scenarios from a file | [P-5](../proposals.md#p-5-read-and-run-coordinator-scenarios-from-a-file) |
 | Background sessions that receive channel events | [P-1](../proposals.md#p-1-ship-the-shim-as-an-approved-plugin-channel-no-development-channels-warning) |
@@ -339,7 +340,7 @@ Manual checks with the real shim and the development flag. They run as experimen
 
 ## Dependencies and open questions
 
-P-2 needs no other design first and no new Go dependency. P-3's waits and P-4's shutdown acceptance build on it.
+P-2 needs no other design first and no new Go dependency. P-3b's waits and P-4's shutdown acceptance build on it.
 
 ### Settled
 
