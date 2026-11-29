@@ -69,6 +69,29 @@ Claude Code: <channel source="yasdef_channel">content</channel>
 
 The record is created **before** the frame is written, so a fast `ack` always finds it.
 
+### Session lookup: one call, many readers (P-2)
+
+`claude agents --json` is expensive (a process, about 0.15 s) and lists every session on the machine. So the router runs it in one place and shares each result:
+
+```
+              Resolver: at most one call per second, only while someone is subscribed
+                  │ the same list, put into each subscriber's mailbox
+     ┌────────────┼────────────────┐
+ /status X     /status Y        /events X             each request = one subscriber
+ wait for it   wait for it      wait, then again for every new list
+ X's line      Y's line         X's line, sent only if it changed
+```
+
+| Who | Is responsible for |
+|---|---|
+| `session.CLI` (cli.go) | one run of `claude agents --json`: the timeout, and the failure reason |
+| `session.Resolver` (resolver.go) | when to call, sharing one result, reuse within 1 s, one mailbox per subscriber, releasing everyone on shutdown |
+| `nextObservation` (observation.go) | one request's wait: the next list, the channel's disconnect (404), or the request's end (no response) |
+| `observationOf` (observation.go) | picking the channel's line by the shim's parent PID (D-14), or the reason there is none |
+| `/status` (api.go), `/events` (events.go) | one subscriber each: answer once, or keep answering on change |
+
+A mailbox holds one list. A newer list replaces an unread older one, so a slow reader never holds up the others. A subscriber gets only lists from calls that started after its channel registered.
+
 ### Status with the session (P-2)
 
 ```
