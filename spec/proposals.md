@@ -81,17 +81,16 @@ When a proposal moves into design, copy the [feature design template](feature_de
 
 ## P-3a: session lifecycle commands
 
-- **Status:** split from P-3 on 2026-11-29; the scope below was agreed with the user. In design since 2026-11-29: [feature design](feature_design/p-3a-session-lifecycle.md). In the design the user chose visible launches only (background launches move to P-3b; `session stop` stays in P-3a), the first prompt through `notify`, and the registration timeout for an unknown resume ID. D-12 selected client subcommands of the existing Go binary for it. The flow building blocks are in P-3b.
+- **Status:** split from P-3 on 2026-11-29; the scope below was agreed with the user. In design since 2026-11-29: [feature design](feature_design/p-3a-session-lifecycle.md). In the design the user chose visible launches only (background launches move to P-3b; `session stop` too, on 2026-11-30), the first prompt through `notify`, and the registration timeout for an unknown resume ID. D-12 selected client subcommands of the existing Go binary for it. The flow building blocks are in P-3b.
 - **Gap:** the router follows a session and pushes prompts into it, but learns about the session only when its shim registers. Launching is glue each caller writes by hand: a channel ID, a per-session MCP config, the `claude` flags, then waiting for the channel to appear. A finished conversation has no process, so the router can't follow it until something relaunches it with a channel.
 - **Boundary.** The router stays infrastructure: each command performs one action or reports an observed fact. Workflow decisions (what to send and when, what `idle` means for a step, which forks matter, timeouts across steps, deciding work is done) belong to the caller, P-3b or P-5.
 - **Entry.** Shim registration remains the only way a session enters the router. A session launched by these commands and one a person launched with the recipe in channel-shim.md §1.1 are followed the same way. The daemon keeps no record of who launched a session and doesn't change for this proposal.
 - **Commands** (client subcommands; names are examples). Each participant is launched independently.
   - `session start`: workspace, `--model` (alias or full model ID), `--name`, visible or background, prompt. Generates the channel ID, writes the per-session MCP config, launches `claude --model <model> … -- "<prompt>"`, waits until `GET /v1/channels/{channelId}/status` returns 200 or a timeout passes, and prints the channel ID.
   - `session resume <session-id>`: relaunches `claude --resume <session-id>` in the participant's workspace with a channel attached, then waits and prints like `start`. Success means continuing that Claude Code session ID with its history available. A missing conversation or a launch that produces a copy is a failed resume. Creating a fork is a separate operation.
-    - **Open-session pre-check.** Before launching, look the ID up in `claude agents --json`. If an entry with that `sessionId` is listed and a connected channel already follows it, launch nothing and report that channel. If it's listed without a channel, refuse without launching. Name the session (kind, pid, name, cwd) and say how to close it: `/exit` in its window, or `claude stop <id>` for a background session. The command never closes it itself.
+    - **Open-session pre-check.** Before launching, look the ID up in `claude agents --json`. If an entry with that `sessionId` and a `pid` is listed, with a channel or without, refuse without launching: a second process would share the conversation ([C-3](feature_design/p-3a-session-lifecycle.md#unverified-with-a-manual-check)). Name the session (kind, pid, name, cwd) and say how to close it: `/exit` in its window, or `claude stop <id>` for a background session. The command never closes it itself.
     - If the lookup fails, refuse with its reason: a second process on one conversation is worse than a reported failure.
     - After `/clear` the window is listed under a new session ID, so resuming the old ID is allowed (D-14).
-  - `session stop <id>`: `claude stop <id>` for a background session; its conversation is kept. Interactive windows have no stop command; the operator types `/exit`.
   - `notify --wait-written`: one POST to the running daemon, then polls the notification until `written` or `failed`. Never resends. `written` means the shim wrote the event to Claude Code's input (invariant 3).
 - **What the runs taught about launching.** All Python references are in `review42_experiments`.
   - Visible session: a Terminal window that runs `cd <dir> && exec [/usr/bin/env K=V…] claude --model <m> [flags…] -- "<prompt>"`. Python: `run_experiment.py` `open_session` (osascript `do script`); `run_e2.py` `channel_args`; `run_e1b.py` `write_mcp_config`.
@@ -104,7 +103,7 @@ When a proposal moves into design, copy the [feature design template](feature_de
     - The first call also starts Claude Code's background service and took 7.8 s; later calls took 3–7 s.
   - Pushing a prompt: `run_e1b.py` `deliver_prompt` (and `router_call`, which turns proxies off).
 - **PoC acceptance.** Close an implementer session after recording its session ID and a marker in its conversation. Using the client commands, resume that ID and start a fresh reviewer with an explicitly selected model. Verify the implementer's original session ID and ask it to recall the marker. Check the reviewer's model in Claude Code's session UI. Also check that an unknown resume ID produces an error, and that resuming a session that is still open is refused before anything launches. This exercise can run before the scenario runner in P-5 exists.
-- **Tests:** a fake `claude` (`--version`, `agents --json`, `stop`, and a launch that records its arguments) and a fake `osascript`, in the style of `review42_experiments/simulations/`.
+- **Tests:** a fake `claude` (`--version`, `agents --json`, and a launch that records its arguments) and a fake `osascript`, in the style of `review42_experiments/simulations/`.
 - **Not part of it:** everything in P-3b, and observing sessions that have no channel.
 - **Open questions:**
   - **Linux:** visible sessions use Terminal.app and osascript, which exist only on macOS. Background sessions work on both. Support visible sessions on macOS only at first?
@@ -151,6 +150,7 @@ When a proposal moves into design, copy the [feature design template](feature_de
       - Fork names are the caller's convention (`fixN_<uuid>` in E2b, `<orchestrator>-fork-<task id>` in the skill), so the pattern is a parameter.
   - **Stop the remaining forks.**
     - What it does: `claude stop <id>` for every fork that is still listed.
+    - Moved here from P-3a on 2026-11-30: a `session stop <id>` command (one `claude stop <id>` run, its output to stderr, exit 0 or 1, the `/exit` hint for interactive windows), plus the open check whether `claude stop` takes the session ID as well as the short background ID and returns only after the process ended. Interactive windows have no stop command; the operator types `/exit`.
     - Python: `run_e2b.py` `stop_forks`; `run_e2c.py` `stop_remaining_forks`.
   - **Write the timeline.**
     - What it does: one line per change, in RFC 3339 UTC with milliseconds (the API's format), to a file and to the console.
