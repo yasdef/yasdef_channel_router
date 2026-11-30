@@ -81,14 +81,14 @@ When a proposal moves into design, copy the [feature design template](feature_de
 
 ## P-3a: session lifecycle commands
 
-- **Status:** split from P-3 on 2026-11-29; the scope below was agreed with the user. Not yet in design. D-12 selected client subcommands of the existing Go binary for it. The flow building blocks are in P-3b.
+- **Status:** split from P-3 on 2026-11-29; the scope below was agreed with the user. In design since 2026-11-29: [feature design](feature_design/p-3a-session-lifecycle.md). In the design the user chose visible launches only (background launches move to P-3b; `session stop` stays in P-3a), the first prompt through `notify`, and the registration timeout for an unknown resume ID. D-12 selected client subcommands of the existing Go binary for it. The flow building blocks are in P-3b.
 - **Gap:** the router follows a session and pushes prompts into it, but learns about the session only when its shim registers. Launching is glue each caller writes by hand: a channel ID, a per-session MCP config, the `claude` flags, then waiting for the channel to appear. A finished conversation has no process, so the router can't follow it until something relaunches it with a channel.
 - **Boundary.** The router stays infrastructure: each command performs one action or reports an observed fact. Workflow decisions (what to send and when, what `idle` means for a step, which forks matter, timeouts across steps, deciding work is done) belong to the caller, P-3b or P-5.
 - **Entry.** Shim registration remains the only way a session enters the router. A session launched by these commands and one a person launched with the recipe in channel-shim.md §1.1 are followed the same way. The daemon keeps no record of who launched a session and doesn't change for this proposal.
 - **Commands** (client subcommands; names are examples). Each participant is launched independently.
   - `session start`: workspace, `--model` (alias or full model ID), `--name`, visible or background, prompt. Generates the channel ID, writes the per-session MCP config, launches `claude --model <model> … -- "<prompt>"`, waits until `GET /v1/channels/{channelId}/status` returns 200 or a timeout passes, and prints the channel ID.
   - `session resume <session-id>`: relaunches `claude --resume <session-id>` in the participant's workspace with a channel attached, then waits and prints like `start`. Success means continuing that Claude Code session ID with its history available. A missing conversation or a launch that produces a copy is a failed resume. Creating a fork is a separate operation.
-    - **Open-session pre-check.** Before launching, look the ID up in `claude agents --json`. If an entry with that `sessionId` is listed, refuse without launching. Name the session (kind, pid, name, cwd) and say how to close it: `/exit` in its window, or `claude stop <id>` for a background session. The command never closes it itself.
+    - **Open-session pre-check.** Before launching, look the ID up in `claude agents --json`. If an entry with that `sessionId` is listed and a connected channel already follows it, launch nothing and report that channel. If it's listed without a channel, refuse without launching. Name the session (kind, pid, name, cwd) and say how to close it: `/exit` in its window, or `claude stop <id>` for a background session. The command never closes it itself.
     - If the lookup fails, refuse with its reason: a second process on one conversation is worse than a reported failure.
     - After `/clear` the window is listed under a new session ID, so resuming the old ID is allowed (D-14).
   - `session stop <id>`: `claude stop <id>` for a background session; its conversation is kept. Interactive windows have no stop command; the operator types `/exit`.
@@ -119,7 +119,7 @@ When a proposal moves into design, copy the [feature design template](feature_de
 
 ## P-3b: the coordinator's flow building blocks
 
-- **Status:** split from P-3 on 2026-11-29. Deferred: decide after P-3a is implemented. Under P-3a's boundary, some of these may belong to callers or the P-5 runner rather than to this binary.
+- **Status:** split from P-3 on 2026-11-29. Deferred: decide after P-3a is implemented. Under P-3a's boundary, some of these may belong to callers or the P-5 runner rather than to this binary. Background launches moved here from P-3a's design on 2026-11-29; they are a separate scope and will likely become their own proposal.
 - **Idea:** the generic flow steps of a coordinator, which `review42_experiments` wrote in Python for E1b–E2d (`run_experiment.py`, `run_e1b.py`, `run_e2.py`, `run_e2b.py`, `run_e2c.py`, `run_e2d.py`). A coordinator in any language, a shell script, yasdef-cli or overmind could then use them from one tool instead of writing them again.
 - **The Python code is the source of process knowledge.** It shows what works, and what each step has to watch out for. The results recorded in `review42_experiments/TODO.md` are the evidence.
 - **Where to look for tests: `review42_experiments/simulations/`.** It holds simulated runs of the Python coordinators: `sim_e2.py` (E1b, E2 and the E1 command line), `sim_e2b.py`, `sim_e2c.py` and `sim_e2d.py`. Each one replaces `claude` with a fake (`--version`, `stop`, and a scripted sequence of `claude agents --json` answers), starts a fake router over HTTP and, for E2c and E2d, a fake `ps`. It runs the coordinator's `main` and checks the order of timeline events, the POSTed prompts and the cleanup. The scenarios they script (a session that moves busy → idle, forks that appear, block, finish or disappear, a router that answers `sent` then `written`) are the test cases these building blocks need too. How to run them: `review42_experiments/README.md`, section "Simulated runs".
@@ -150,7 +150,7 @@ When a proposal moves into design, copy the [feature design template](feature_de
       - A stopped fork disappears from the list.
       - Fork names are the caller's convention (`fixN_<uuid>` in E2b, `<orchestrator>-fork-<task id>` in the skill), so the pattern is a parameter.
   - **Stop the remaining forks.**
-    - What it does: `claude stop <id>` (P-3a's `session stop`) for every fork that is still listed.
+    - What it does: `claude stop <id>` for every fork that is still listed.
     - Python: `run_e2b.py` `stop_forks`; `run_e2c.py` `stop_remaining_forks`.
   - **Write the timeline.**
     - What it does: one line per change, in RFC 3339 UTC with milliseconds (the API's format), to a file and to the console.

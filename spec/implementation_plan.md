@@ -30,6 +30,7 @@ Later milestones draw on the designs for individual proposals.
 | M5 | Manual end-to-end check, `v0.1.0` | M4 |
 | M6 | E1b coordinator (in `review42_experiments`) | M5 |
 | M7 | [P-2: session state with the channel](#m7--p-2-session-state-with-the-channel) | M5 |
+| M8 | [P-3a: session lifecycle commands](#m8--p-3a-session-lifecycle-commands) | M7 |
 
 M2 and M3 can be done in either order.
 
@@ -555,3 +556,108 @@ Not part of M7: the design's
 [separate checks](feature_design/p-2-session-state.md#unverified-with-a-separate-check)
 of background sessions (`--bg`), the `←` agents view and Linux. No support
 is claimed for `--bg` until it's checked.
+
+## M8 — P-3a: session lifecycle commands
+
+Goal: a coordinator brings a Claude Code session under the router with one
+command, a fresh one on a chosen model or a finished one resumed by its
+session ID, delivers prompts with one command per prompt, and stops a
+background session, without writing the glue itself. The router daemon
+doesn't change.
+
+Design: [P-3a — Session lifecycle commands](feature_design/p-3a-session-lifecycle.md),
+reviewed on 2026-11-30. The AC and C numbers below are its acceptance
+scenarios and manual checks, and its table "Verification and spec updates"
+says which test covers each. Build only what it describes. No new
+dependencies. Automated tests never run the real `claude` or `osascript`.
+Each task is one command end to end: `internal/client`, its `cmd` wiring, its
+tests and its spec, in one change.
+
+- [ ] **Check C-1 and C-2 by hand, before building the launch.** Both can
+      change the design.
+  - With a running `serve`, launch one session by hand with the inline
+    `--mcp-config '{"mcpServers":{"yasdef_channel":…}}'` from the design's
+    `start` step 4 (C-1): the channel must register and a `notify` must
+    reach the session.
+  - `/exit` it, then `claude --resume <its session ID>` the same way (C-2):
+    `/status` must report the same `sessionId` once the channel registers.
+  - Record both answers in the design with the Claude Code version. If C-1
+    fails, switch the design to a 0600 config file per launch before the
+    `start` task; if C-2 fails, revise `resume`'s verify step with the user.
+- [ ] **`notify`, and the client side's shared parts.** (AC-16 to AC-21)
+  - Code: new package `internal/client` (`Config`, `router.go` with proxies
+    off and a 15 s request timeout, `notify.go`, the error sentinels);
+    new `cmd/yasdef-channel-router/notify.go`; `run` in `main.go` dispatches
+    `notify` and `session`, prints the stdout object, and maps the client's
+    errors to exit codes 1 and 2 in one place. Client commands log as `slog`
+    text on stderr.
+  - One POST, then poll every 100 ms until the state isn't `sent`, or
+    `--timeout` (30 s). Never resend. `-` reads the content from stdin. The
+    content never reaches stderr or logs.
+  - Unit tests with an `httptest` fake router: written, each failure reason,
+    not connected, still sent, stdin, and a log buffer that never holds the
+    content (AC-16 to AC-21). `cmd` tests for flags and exit codes.
+  - Integration test: the real binary's `notify` against a real `serve` and
+    a shim driven by the fake MCP client (AC-16, AC-17).
+  - Spec, in the same change: FR-10 (client commands) and the glossary in
+    README.md; `internal/client`, its code map and dependency rule in
+    architecture.md; `notify`, output and exit codes in operations.md;
+    AGENTS.md's layout and invariants 1 and 8; the `cmd/` comment in
+    `.golangci.yml`; quality.md.
+- [ ] **`session start`.** (AC-1 to AC-7)
+  - Code: new `terminal.go` (the Terminal command, single-quoting, running
+    `/usr/bin/osascript`) and `start.go` in `internal/client`; new
+    `cmd/yasdef-channel-router/session.go` with the `start` flags.
+  - Check `/healthz` and that the channel ID is free before launching,
+    resolve `--claude-bin` to an absolute path, pass the MCP config inline
+    (or as a file, if C-1 said so), poll `GET /v1/channels` every 250 ms,
+    then read `/status` once. Never close the window.
+  - Unit tests with the fake router and a fake `Open`: the typical start,
+    router down, ID in use, `osascript` failing, never registering (AC-1 to
+    AC-3, AC-5, AC-6). `cmd` tests for invalid flags (AC-4).
+  - Integration test: run the generated command with `/bin/sh -c` and a fake
+    `claude` that records its arguments and environment (AC-7).
+  - Spec, in the same change: `session start`, its flags, macOS's Automation
+    permission and troubleshooting in operations.md; the "Start and resume"
+    flow in architecture.md; the inline `--mcp-config` form in
+    channel-shim.md §1.1.
+- [ ] **`session resume`.** (AC-8 to AC-15, AC-9b)
+  - Code: `Resume` in `internal/client/start.go`; `cwd` and `id` in
+    `session.Entry` (`internal/session/snapshot.go`); the `resume` flags in
+    `session.go`.
+  - The UUID check, the open-session check (not open; open and already
+    followed by a channel, matched by `pid`; open without a channel; lookup
+    failed), the launch with `--resume`, and the verify step on
+    `session.sessionId`.
+  - Unit tests with the fake router and a fake `List`: each open-session
+    outcome (AC-9, AC-9b, AC-10, AC-11), the typical resume, a copy and an
+    unverified session (AC-8, AC-13, AC-14), the timeout (AC-15). The new
+    `Entry` fields in the snapshot tests, and `/status` unchanged by them.
+    `cmd` test for a name instead of a UUID (AC-12).
+  - Spec, in the same change: `session resume` and its messages in
+    operations.md, with the `CLAUDE_CONFIG_DIR` caveat for the caller's
+    `claude agents --json`.
+- [ ] **`session stop`.** (AC-22 to AC-24)
+  - Code: new `stop.go` in `internal/client`; the `stop` flags in
+    `session.go`; the fake `claude` script in
+    `test/integration/fake_claude_test.go` answers `stop <id>`.
+  - One `claude stop <id>` run in its own process group, killed at
+    `--timeout`; its stderr passed through, never logged; the `/exit` hint on
+    failure.
+  - Integration tests through the real binary: success, a non-zero exit, a
+    missing executable, a hang (AC-22 to AC-24).
+  - Spec, in the same change: `session stop` in operations.md; D-15 (the
+    user's three choices and the boundary) in README.md.
+- [ ] **`make ci` green**, before the manual checks.
+- [ ] **Manual checks with real Claude Code**: AC-25, AC-26 and C-3 to C-5,
+  run as an experiment in `review42_experiments`, as M7's were. Record the
+  results in the design and in README.md as "Results (M8)", with the Claude
+  Code version under NFR-3.
+
+**Exit:** AC-1 to AC-24 (with AC-9b) pass in the unit and integration tests
+the design's table assigns them, C-1 and C-2 are recorded, the spec matches
+the behaviour, and `make ci` is green. The manual checks AC-25, AC-26 and
+C-3 to C-5 are the PoC acceptance of D-12.
+
+Not part of M8: background launches (P-3b), anything P-3b lists, and
+terminals other than macOS Terminal.
