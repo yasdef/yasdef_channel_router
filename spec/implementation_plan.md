@@ -561,90 +561,119 @@ is claimed for `--bg` until it's checked.
 
 Goal: a coordinator brings a Claude Code session under the router with one
 command, a fresh one on a chosen model or a finished one resumed by its
-session ID, and delivers prompts with one command per prompt, without
-writing the glue itself. The router daemon
-doesn't change.
+session ID, and delivers prompts with one command per prompt. The client
+commands launch the sessions and reach the daemon through its control socket;
+the HTTP API stays as it is.
 
-Design: [P-3a — Session lifecycle commands](feature_design/p-3a-session-lifecycle.md),
-reviewed on 2026-11-30. The AC and C numbers below are its acceptance
-scenarios and manual checks, and its table "Verification and spec updates"
-says which test covers each. Build only what it describes. No new
-dependencies. Automated tests never run the real `claude` or `osascript`.
-Each task is one command end to end: `internal/client`, its `cmd` wiring, its
-tests and its spec, in one change.
+Design: [P-3a — Session lifecycle commands](feature_design/p-3a-session-lifecycle.md).
+The AC and C numbers below are its acceptance scenarios and manual checks,
+and its table "Verification and spec updates" says which test covers each.
+Build only what it describes. No new dependencies. Automated tests never run
+the real `claude` or `osascript`. Each task is one piece end to end: code,
+`cmd` wiring, tests and spec, in one change.
 
 - [x] **Check C-1 and C-2 by hand, before building the launch.** Both can
       change the design.
   - With a running `serve`, launch one session by hand with the inline
     `--mcp-config '{"mcpServers":{"yasdef_channel":…}}'` from the design's
-    `start` step 4 (C-1): the channel must register and a `notify` must
+    `start` step 4 (C-1): the channel must register and a notification must
     reach the session.
   - `/exit` it, then `claude --resume <its session ID>` the same way (C-2):
     `/status` must report the same `sessionId` once the channel registers.
-  - Record both answers in the design with the Claude Code version. If C-1
-    fails, switch the design to a 0600 config file per launch before the
-    `start` task; if C-2 fails, revise `resume`'s verify step with the user.
-- [ ] **`notify`, and the client side's shared parts.** (AC-16 to AC-21)
-  - Code: new package `internal/client` (`Config`, `router.go` with proxies
-    off and a 15 s request timeout, `notify.go`, the error sentinels);
-    new `cmd/yasdef-channel-router/notify.go`; `run` in `main.go` dispatches
-    `notify` and `session`, prints the stdout object, and maps the client's
-    errors to exit codes 1 and 2 in one place. Client commands log as `slog`
-    text on stderr.
-  - One POST, then poll every 100 ms until the state isn't `sent`, or
-    `--timeout` (30 s). Never resend. The content is an argument only (the
-    design's choice 4) and never reaches stderr or logs.
-  - Unit tests with an `httptest` fake router: written, each failure reason,
-    not connected, still sent, and a log buffer that never holds the content
-    (AC-16 to AC-19, AC-21). `cmd` tests for flags and exit codes, and
-    `notify` against a closed loopback port: exit 1, nothing on stdout.
+  - Record both answers in the design with the Claude Code version.
+- [ ] **The control socket in the router.** (AC-21 to AC-24)
+  - Code: the frames `Request`, `Event` and `Result` in `internal/link`
+    (`Error` is shared); new `internal/router/control.go` with the listener
+    on `control.sock` next to the link socket (through `router.Listen`) and
+    the ops `channels`, `wait_channel`, `status` and `notify`; a settle
+    signal on notification records and a registration signal on the
+    registry; `serve.go` starts the listener and closes it and its
+    connections on shutdown.
+  - One request per connection: `event` frames, then one `result` or
+    `error`, then close. Bodies are the HTTP API's objects, built by the
+    same code. `notify` uses the same inline link write as the HTTP handler.
+    The router stops working on a request when its client closes the
+    connection. Limits: 1 MiB frames, 64 KiB content. Each request is logged
+    with op, `channel_id`, outcome and duration, never content.
+  - Unit tests on a temp socket: each op's frames and errors (AC-22), a
+    client closing mid-wait with `goleak` (AC-23), bodies equal to the HTTP
+    handlers' for the same state (AC-24), the socket's mode and removal
+    (AC-21). Codec tests and fuzz seeds for the new frames.
+  - Spec, in the same change: the "Control socket" section in
+    control-api.md; the control listener, its flow and code map in
+    architecture.md; `control.sock` under Files in operations.md; README.md's
+    functional requirement and glossary entry for the control socket, and
+    D-15 (the design's decisions); AGENTS.md's layout and invariant 4;
+    quality.md.
+- [ ] **`notify`, and the client side's shared parts.** (AC-16 to AC-20)
+  - Code: new package `internal/client` (`Config`, `control.go` that dials
+    the control socket, sends one request and reads frames up to the final
+    one, `notify.go`, the error sentinels); new
+    `cmd/yasdef-channel-router/notify.go`; `run` in `main.go` dispatches
+    `notify`, prints the stdout object, and maps the client's errors to exit
+    codes 1 and 2 in one place. Client commands log as `slog` text on stderr.
+    `--socket` names the router's link socket, and `--timeout` (30 s)
+    limits the whole command.
+  - One request. The `sent` event, then the `written` or `failed` result:
+    `written` is exit 0, `failed` is exit 1. A connection that ends, or a
+    timeout, after `sent` is `not confirmed; not resent` with the `sent`
+    record printed. An `error` frame before `sent` prints nothing. The
+    content is an argument only and never reaches stderr, logs or error
+    messages; the flag parser's own output is discarded.
+  - Unit tests with a fake control server: written, each failure reason,
+    not connected, the connection ending after `sent`, the timeout, and a
+    log buffer that never holds the content (AC-16 to AC-20). `cmd` tests
+    for flags and exit codes, a missing socket (exit 1, nothing on stdout),
+    and content placed first and starting with `-` (exit 2, nothing on
+    stderr).
   - Integration test: the real binary's `notify` against a real `serve` and
-    a shim driven by the fake MCP client (AC-16).
+    a shim driven by the fake MCP client (AC-16, AC-20).
   - Spec, in the same change: FR-10 (client commands) and the glossary in
     README.md; `internal/client`, its code map and dependency rule in
-    architecture.md; `notify`, output and exit codes in operations.md;
-    AGENTS.md's layout and invariants 1 and 8; the `cmd/` comment in
-    `.golangci.yml`; quality.md.
+    architecture.md; `notify`, output, exit codes and troubleshooting in
+    operations.md; AGENTS.md's layout and invariants 1 and 8; the `cmd/`
+    comment in `.golangci.yml`; quality.md.
 - [ ] **`session start`.** (AC-1 to AC-7)
   - Code: new `terminal.go` (the Terminal command, single-quoting, running
     `/usr/bin/osascript`) and `start.go` in `internal/client`; new
-    `cmd/yasdef-channel-router/session.go` with the `start` flags.
-  - Check `/healthz` and that the channel ID is free before launching,
-    resolve `--claude-bin` to an absolute path, pass the MCP config inline
-    (or as a file, if C-1 said so), poll `GET /v1/channels` every 250 ms,
-    then read `/status` once. Never close the window.
-  - Unit tests with the fake router and a fake `Open`: the typical start,
-    router down, ID in use, `osascript` failing, never registering (AC-1 to
-    AC-3, AC-5, AC-6). `cmd` tests for invalid flags (AC-4).
+    `cmd/yasdef-channel-router/session.go` with the `start` flags; `run`
+    dispatches `session`.
+  - `channels` checks that the router is up and the channel ID is free
+    before launching. Resolve `--claude-bin` to an absolute path, pass the
+    MCP config inline (with `YASDEF_ROUTER_SOCKET` when `--socket` is set),
+    then `wait_channel`, then `status` once. The window stays open.
+  - Unit tests with the fake control server and a fake `Open`: the typical
+    start, router down, ID in use, `osascript` failing, never registering
+    (AC-1 to AC-3, AC-5, AC-6). `cmd` tests for invalid flags (AC-4).
   - Integration test: run the generated command with `/bin/sh -c` and a fake
     `claude` that records its arguments and environment (AC-7).
   - Spec, in the same change: `session start`, its flags, macOS's Automation
     permission and troubleshooting in operations.md; the "Start and resume"
     flow in architecture.md; the inline `--mcp-config` form in
-    channel-shim.md §1.1.
+    channel-shim.md §1.1; the "visible session" glossary entry in README.md.
 - [ ] **`session resume`.** (AC-8 to AC-15)
   - Code: `Resume` in `internal/client/start.go`; `cwd` in
     `session.Entry` (`internal/session/snapshot.go`); the `resume` flags in
     `session.go`.
   - The UUID check, the open-session check (not open; open, with a channel
     or without, refused; lookup failed, refused), the launch with
-    `--resume`, and the verify step on `session.sessionId`.
-  - Unit tests with the fake router and a fake `List`: each open-session
-    outcome (AC-9, AC-10, AC-11), the typical resume, a copy and an
-    unverified session (AC-8, AC-13, AC-14), the timeout (AC-15). The new
-    `Entry` field in the snapshot tests, and `/status` unchanged by it.
+    `--resume`, and the verify step: `status` every 250 ms until
+    `session.sessionId` is known.
+  - Unit tests with the fake control server and a fake `List`: each
+    open-session outcome (AC-9, AC-10, AC-11), the typical resume, a copy
+    and an unverified session (AC-8, AC-13, AC-14), the timeout (AC-15). The
+    new `Entry` field in the snapshot tests, and `/status` unchanged by it.
     `cmd` test for a name instead of a UUID (AC-12).
   - Spec, in the same change: `session resume` and its messages in
     operations.md, with the `CLAUDE_CONFIG_DIR` caveat for the caller's
-    `claude agents --json`; D-15 (the user's choices in the design and the
-    boundary) in README.md.
+    `claude agents --json`; P-3a's link to the design in proposals.md.
 - [ ] **`make ci` green**, before the manual checks.
 - [ ] **Manual checks with real Claude Code**: AC-25, AC-26 and C-4,
   run as an experiment in `review42_experiments`, as M7's were. Record the
   results in the design and in README.md as "Results (M8)", with the Claude
   Code version under NFR-3.
 
-**Exit:** AC-1 to AC-21 pass in the unit and integration tests the design's
+**Exit:** AC-1 to AC-24 pass in the unit and integration tests the design's
 table assigns them, C-1 to C-3 are recorded, the spec matches the
 behaviour, and `make ci` is green. The manual checks AC-25, AC-26 and C-4
 are the PoC acceptance of D-12.
