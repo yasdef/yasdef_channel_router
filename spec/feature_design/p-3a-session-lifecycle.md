@@ -14,6 +14,10 @@ On 2026-11-30, while planning M8, the user also chose:
 5. **`session stop` moves to P-3b.** These commands launch no background session, and nobody in their flow calls it: in the experiments the reviewer stopped its own forks, and an operator can run `claude stop <id>` directly. It belongs next to background launches and P-3b's "stop the remaining forks".
 6. **No `--socket` flag.** The launched shim uses the default socket, so `start` and `resume` work with a router on its default socket. Only the integration tests run `serve` with `--socket`, and they never open a Terminal window.
 
+On 2026-12-03, while reviewing the `notify` task, the user confirmed:
+
+7. **The client command launches, not the daemon.** See [Architecture: who does what, and why](#architecture-who-does-what-and-why). The question is settled; don't reopen it without a new reason.
+
 ## Product outcome and scope
 
 **Who uses it:** a coordinator (a shell script, yasdef-cli, later the P-5 runner) that needs Claude Code sessions under the router, and the operator who runs it.
@@ -49,6 +53,45 @@ If the implementer's conversation is still open anywhere, with a channel or with
 | Running a sequence of steps from a file | [P-5](../proposals.md#p-5-read-and-run-coordinator-scenarios-from-a-file) |
 | Closing an interactive window | The operator (`/exit`): Claude Code has no stop command for it |
 | Sessions without a channel, Linux terminals | Not planned here |
+
+## Architecture: who does what, and why
+
+Confirmed by the user on 2026-12-03 (choice 7).
+
+**The problem.** The router can follow a session only after its shim registers, and the shim starts only when Claude Code is launched in a special mode: a channel ID, an MCP config, and the development-channels flag. So the coordinator had to create the session with the router's own recipe and then hand it over: "I created a session; now attach to it and work with it." The flow is split in the wrong place, and every caller repeats the router's launch recipe.
+
+**The split: mechanism here, policy with the caller.** This binary knows *how* to bring a session under the router. The caller decides *when* and *why*. No workflow or business context enters the router.
+
+| This binary: how | The caller (coordinator, operator, an agent with a skill): when and why |
+|---|---|
+| Choose or accept the channel ID, build the MCP config, run `claude` with the channel flags in a Terminal window, wait for the shim to register, check the session ID on resume | Which sessions to start, on which model, in what order, what to send them, when a step is done, when to stop |
+
+**Two processes, one binary.** The pattern matches `claude` and its background service, or `docker` and `dockerd`.
+
+| Process | Lifetime | Started by | Role |
+|---|---|---|---|
+| `serve` (the router daemon) | Hours, in the background | The operator, once | Holds the shim connections, channels and notification records; relays prompts. Unchanged by this feature |
+| Client commands (`session start`, `session resume`, `notify`) | Seconds, one per action | The caller | Do one action, print the observed API object, exit |
+
+```
+operator, once:   yasdef-channel-router serve
+caller, per step: yasdef-channel-router session start …      → launches, waits, prints, exits
+                  yasdef-channel-router notify reviewer "…"  → sends once, waits, prints, exits
+```
+
+**The client command launches.** `session start` and `session resume` choose the channel ID, build the MCP config, and run `claude` through `osascript`. The daemon only sees a shim register, the same as for a session a person launched by hand (see Entry).
+
+**HTTP between the two.** They're separate processes, and the shim connections and records live only in `serve`'s memory, which a command that lasts seconds can't hold. The control API is the existing, tested, guarded way in, and the earlier Python coordinator used the same one. Callers see only the CLI; HTTP stays internal. A caller may still call the API directly for `notify` and status.
+
+**Why the daemon doesn't launch** (a `POST /v1/sessions`, rejected):
+- The daemon stays as tested in M5 and M7.
+- A launch can wait up to 2 minutes for a person to confirm the warning. That wait stays out of an HTTP request and needs no launch-job state in the daemon.
+- A launch bug can't affect channels that are already connected.
+- Through the tokenless API (D-2), a caller can push prompts but can't start processes.
+
+**No IPC at all, rejected.** A caller that keeps the router open over stdin/stdout would be the only one able to use it, and the router would die with that caller. A coordinator inside the router process is P-5.
+
+**`serve` isn't started automatically.** If it isn't running, client commands exit 1 with `router not reachable`. Auto-start isn't planned.
 
 ## Observable behavior
 
