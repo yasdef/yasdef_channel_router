@@ -52,7 +52,7 @@ Breaking one of these is a defect even if the tests pass.
 1. **In channel mode, stdout is the MCP transport.** Only the MCP SDK writes
    to stdout in the shim. Logs go to stderr. A stray print silently breaks the
    channel for the whole session (forbidigo enforces this; only `cmd/` may
-   print, for `version`).
+   print, for `version` and the client commands' results).
 2. **Delivery is in order and at most once.** The notify handler writes the
    frame inline under the link's write lock, so sequential calls keep their
    order. Nothing is retried; a duplicated prompt is worse than a reported
@@ -75,14 +75,16 @@ Breaking one of these is a defect even if the tests pass.
 7. **The API contract is `openapi.yaml`.** API changes update `openapi.yaml`
    and `spec/control-api.md` together. Prefer additive changes.
 8. **The shim and the router don't import each other.** They share only
-   `internal/link`.
+   `internal/link`. `internal/client` imports only `internal/link` and
+   `internal/session`.
 
 ## Layout (planned, see spec/architecture.md)
 
 ```
-cmd/yasdef-channel-router/  subcommands serve | channel | version; flags, signals, exit codes, version variables
+cmd/yasdef-channel-router/  subcommands serve | channel | notify | version; flags, signals, exit codes, version variables
 internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
+internal/client/            client commands: one request on the control socket each
 internal/link/              frame types (link and control socket) and the NDJSON codec
 internal/session/           Claude's session list: runs and parses `claude agents --json`
 test/integration/           //go:build integration
@@ -125,6 +127,11 @@ separate responsibility.
 - Exported identifiers have doc comments starting with the identifier's name.
 - Small interfaces, defined by the consumer. Accept interfaces, return
   concrete types.
+- Trust this repo's own contracts. Don't add branches or tests for another
+  part of this code breaking its documented behaviour (for example, the
+  router sending a `result` that isn't `written` or `failed`); the owner's
+  tests hold the contract. Handle real failures (I/O, timeouts, Claude
+  Code's output) and validate the inputs the spec names.
 - Constructors validate and return an error rather than a half-built value.
 - No mutable package-level state. Sentinel errors, compiled regexps and the
   build metadata in `main` are the only globals.

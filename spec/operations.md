@@ -7,6 +7,7 @@ make build                                  # → bin/yasdef-channel-router
 bin/yasdef-channel-router serve             # foreground; logs as JSON to stderr
 bin/yasdef-channel-router serve --log-format text --log-level debug
 bin/yasdef-channel-router version           # prints version, commit, Go version
+bin/yasdef-channel-router notify <channel-id> "<content>"   # one notification, needs a running serve
 ```
 
 The router runs in the foreground. Keep it in its own terminal for the length of an experiment. While it's stopped, running shims exit after their single retry (D-7), so start the router before the Claude sessions and keep it running.
@@ -37,6 +38,23 @@ Set through environment variables, in the `env` block of the session's MCP confi
 | `YASDEF_CHANNEL_ID` | — (required) | `^[A-Za-z0-9_-]{1,128}$`. Missing or invalid: exit 2. |
 | `YASDEF_ROUTER_SOCKET` | `~/.yasdef/channel_router/router.sock` | Must match the router's `--socket`. |
 | `YASDEF_LOG_LEVEL` | `info` | Logs always go to stderr in JSON. |
+
+### `notify` (a client command)
+
+```
+yasdef-channel-router notify [flags] <channel-id> <content>
+```
+
+Sends `<content>` to the channel once, through the router's control socket, and waits for the outcome the router pushes. Flags come before the two arguments; `--` ends the flags. A typical run takes about as long as the shim needs to acknowledge, and at most the router's ack timeout (5 s).
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--socket` | `~/.yasdef/channel_router/router.sock` | The router's link socket, as `serve --socket`. The command connects to `control.sock` in the same directory. Empty exits 2. |
+| `--timeout` | `30s` | Limit for the whole command. At the limit the command closes its connection, and the outcome is `not confirmed; not resent`. |
+
+- **Output:** stdout carries one JSON object, the last `Notification` the router reported ([control-api.md](control-api.md)), even on exit 1. Nothing is printed when the router refused the request or wasn't reachable. stderr carries the reason as `log/slog` text lines.
+- **Content stays private:** it's an argument only, and it never appears in a log or in the command's own messages. Only the flag parser's message about a malformed command line may repeat the arguments.
+- **Nothing is resent.** After `not confirmed; not resent`, check the printed `Notification` with `getNotificationById` before deciding to send again.
 
 ## Files
 
@@ -71,11 +89,11 @@ Each is created at startup, after any stale socket is removed, and deleted on cl
 
 ## Exit codes
 
-| Code | `serve` | `channel` |
-|---|---|---|
-| 0 | Clean shutdown | stdin closed or signal |
-| 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) |
-| 2 | Invalid flags | Missing or invalid channel ID, invalid log level |
+| Code | `serve` | `channel` | `notify` |
+|---|---|---|---|
+| 0 | Clean shutdown | stdin closed or signal | The notification is `written` |
+| 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) | It's `failed`, the channel isn't connected, the router isn't reachable, or the outcome wasn't observed (`not confirmed; not resent`) |
+| 2 | Invalid flags | Missing or invalid channel ID, invalid log level | Invalid flags or arguments; nothing is sent |
 
 A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next write, which a shell shows as 141 (channel-shim.md §1.5).
 
@@ -102,4 +120,8 @@ A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next
 | Status shows `claude_cli_failed` | `claude agents --json` couldn't be started, or exited non-zero | Run it by hand in the router's environment; the router's `session lookup failed` line has `exit_status` |
 | Status shows `claude_cli_timeout`, or `/status` takes about 6 s | `claude agents --json` ran past 5 s | Run it by hand and time it. `GET /v1/channels` checks the connection without waiting for it |
 | Status shows `unparseable_output` for every channel | The output isn't the JSON list the router expects, for example after a Claude Code change | Run it by hand; compare with the Claude Code version under NFR-3 in README.md |
+| `notify`: `router not reachable at …/control.sock` | `serve` isn't running, or it runs with another `--socket` | Start `serve`, or pass its `--socket` to the command |
+| `notify`: `channel_not_found` | The channel isn't connected | `GET /v1/channels`; the router log (`channel registered`, `channel removed`) |
+| `notify`: `not confirmed; not resent` | The router stopped, or `--timeout` passed, before the outcome arrived | Read the printed `notificationId` with `getNotificationById`, if the router is up |
+| `notify`: `invalid notify arguments` | Flags after the arguments, an unknown flag, an invalid channel ID, or a `--timeout` without a unit (`5` instead of `5s`) | `notify -h`; the usage line in the message |
 | Notification `failed: timeout` | The shim is alive but not answering | `claude --debug …`, then `~/.claude/debug/<session-id>.txt` |

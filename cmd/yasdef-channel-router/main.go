@@ -1,9 +1,11 @@
-// Command yasdef-channel-router is the router (serve) and the per-session
-// Claude Code channel shim (channel) in one binary (spec D-1).
+// Command yasdef-channel-router is the router (serve), the per-session
+// Claude Code channel shim (channel) and the client commands (notify) in one
+// binary (spec D-1, D-15).
 package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +16,7 @@ import (
 	"runtime"
 	"syscall"
 
+	"github.com/yasdef/yasdef_channel_router/internal/client"
 	"github.com/yasdef/yasdef_channel_router/internal/shim"
 )
 
@@ -30,7 +33,7 @@ const (
 	exitUsage = 2
 )
 
-const usage = "yasdef-channel-router serve | channel | version"
+const usage = "yasdef-channel-router serve | channel | notify | version"
 
 var (
 	errInvalidLogLevel  = errors.New("must be debug, info, warn or error")
@@ -43,7 +46,8 @@ func main() {
 }
 
 // run dispatches to a subcommand. Logs always go to stderr: in channel mode
-// stdout is the MCP transport.
+// stdout is the MCP transport, and a client command prints only its result
+// there.
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string) int {
 	if len(args) == 0 {
 		startupLogger(stderr).Error("missing subcommand", slog.String("usage", usage))
@@ -54,6 +58,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return runServe(args[1:], stderr, getenv)
 	case "channel":
 		return runChannel(stderr, getenv)
+	case "notify":
+		return runNotify(args[1:], stdout, stderr, getenv)
 	case "version":
 		if _, err := fmt.Fprintf(stdout, "yasdef-channel-router %s (commit %s, %s)\n", version, commit, runtime.Version()); err != nil {
 			return exitError
@@ -146,6 +152,32 @@ func newLogger(w io.Writer, level slog.Level, format string) *slog.Logger {
 		return slog.New(slog.NewTextHandler(w, opts))
 	}
 	return slog.New(slog.NewJSONHandler(w, opts))
+}
+
+// clientLogger is the client commands' logger: text lines on stderr.
+func clientLogger(stderr io.Writer) *slog.Logger {
+	return newLogger(stderr, slog.LevelInfo, "text")
+}
+
+// reportClient is the one place that ends a client command: it prints the
+// last API object observed, even on failure, and maps any error the action
+// reports to exit 1 (operations.md, Exit codes).
+func reportClient(stdout io.Writer, logger *slog.Logger, command string, body json.RawMessage, err error) int {
+	if body != nil {
+		if _, werr := fmt.Fprintf(stdout, "%s\n", body); werr != nil {
+			logger.Error("write result", slog.Any("error", werr))
+			return exitError
+		}
+	}
+	if err == nil {
+		return exitOK
+	}
+	attrs := []slog.Attr{slog.Any("error", err)}
+	if errors.Is(err, client.ErrRouterUnreachable) {
+		attrs = append(attrs, slog.String("hint", "start the router with: yasdef-channel-router serve"))
+	}
+	logger.LogAttrs(context.Background(), slog.LevelError, command+" failed", attrs...)
+	return exitError
 }
 
 // startupLogger reports problems found before the configured logger exists.

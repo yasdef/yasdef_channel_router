@@ -199,7 +199,7 @@ router closes the connection
 | `channels` | — | `result`: the channel list, as `getAllChannels` | — |
 | `wait_channel` | `channelId` | `result`: the channel's list entry, once it is registered. It waits as long as the client does | `invalid_request` for a missing or invalid ID |
 | `status` | `channelId` | `result`: the channel's status, as `requestStatusByChannelId`, with the same wait for the session observation | `channel_not_found` |
-| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body. `result`: the `Notification` once it is `written` or `failed`, within the ack timeout | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body. It may already be `written` or `failed` (a fast ack), and is then the outcome if the connection ends before the `result`. `result`: the `Notification` once it is `written` or `failed`, within the ack timeout | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
 
 A frame that can't be decoded (including one over 1 MiB), a first frame that isn't a `request`, an unknown op, a missing `channelId`, or empty `content` is `invalid_request`. Each request is logged with its `op`, `channel_id`, `outcome` and `duration`; content never is.
 

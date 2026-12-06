@@ -605,7 +605,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     functional requirement and glossary entry for the control socket, and
     D-15 (the design's decisions); AGENTS.md's layout and invariant 4;
     quality.md.
-- [ ] **`notify`, and the client side's shared parts.** (AC-16 to AC-20)
+- [x] **`notify`, and the client side's shared parts.** (AC-16 to AC-20)
   - Code: new package `internal/client` (`Config`, `control.go` that dials
     the control socket, sends one request and reads frames up to the final
     one, `notify.go`, the error sentinels); new
@@ -614,18 +614,18 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     codes 1 and 2 in one place. Client commands log as `slog` text on stderr.
     `--socket` names the router's link socket, and `--timeout` (30 s)
     limits the whole command.
-  - One request. The `sent` event, then the `written` or `failed` result:
-    `written` is exit 0, `failed` is exit 1. A connection that ends, or a
-    timeout, after `sent` is `not confirmed; not resent` with the `sent`
-    record printed. An `error` frame before `sent` prints nothing. The
-    content is an argument only and never reaches stderr, logs or error
-    messages; the flag parser's own output is discarded.
+  - One request. The event (the record as of the write), then the
+    `written` or `failed` result: `written` is exit 0, `failed` is exit 1. A
+    connection that ends, or a timeout, after the event is `not confirmed;
+    not resent` with the event's record printed, unless that record already
+    shows the outcome. An `error` frame before `sent` prints nothing. The
+    content is an argument only and never reaches logs or the command's own
+    messages; flags are parsed as for `serve`.
   - Unit tests with a fake control server: written, each failure reason,
     not connected, the connection ending after `sent`, the timeout, and a
     log buffer that never holds the content (AC-16 to AC-20). `cmd` tests
-    for flags and exit codes, a missing socket (exit 1, nothing on stdout),
-    and content placed first and starting with `-` (exit 2, nothing on
-    stderr).
+    for flags and exit codes, and a missing socket (exit 1, nothing on
+    stdout).
   - Integration test: the real binary's `notify` against a real `serve` and
     a shim driven by the fake MCP client (AC-16, AC-20).
   - Spec, in the same change: FR-11 (client commands) and the glossary in

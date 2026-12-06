@@ -27,6 +27,7 @@
 | Control listener | router | Accepts client commands on `control.sock`: one request per connection, answered through the same code as the HTTP API |
 | Link listener | router | Accepts shim connections on the Unix socket; one reader goroutine per connection |
 | Session resolver | router | One shared observation of `claude agents --json` for every reader |
+| Client commands | client (`notify`) | One action per run through the control socket; print the last API object observed, map the outcome to an exit code |
 | MCP server | shim | MCP over stdio (official Go SDK), the channel capability, `instructions`, writing channel notifications |
 | Link client | shim | Connects after the MCP handshake, sends `hello`, turns `notify` frames into notifications, sends `ack`, applies the retry rule (D-7) |
 
@@ -215,13 +216,16 @@ coordinator ──HTTP──▶ router ──Unix socket──▶ shim ──std
 
 ### Binary (`cmd/yasdef-channel-router`)
 
-One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the configuration, turns SIGINT and SIGTERM into a cancelled context, calls the package, and returns its exit code. Logs always go to stderr as JSON.
+One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the configuration, turns SIGINT and SIGTERM into a cancelled context, calls the package, and returns its exit code. Logs always go to stderr: JSON for `serve` and `channel`, text for the client commands.
 
 | Subcommand | Calls | Configuration |
 |---|---|---|
 | `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
 | `serve` | `router.Listen` (twice: `router.sock` and `link.ControlSocketPath`), `ServeLinks`, `ServeControl`, `ServeAPI`, `session.Resolver.Run` | Flags |
+| `notify` | `client.New`, `Client.Notify`, then `reportClient` | Flags and two arguments (`parseNotifyFlags`) |
 | `version` | — | — |
+
+`reportClient` (main.go) is the one place a client command ends: it prints the API object the client returned, even on failure, and maps any error the action reports to exit 1. Usage errors are exit 2 before anything is sent; flags are parsed as for `serve`, and `-h` prints the usage. The command's own messages never quote an argument.
 
 `defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, `ValidChannelID`, and `ControlSocketPath`, the one rule for where `control.sock` lives.
 
@@ -235,6 +239,16 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. `waitRegistered` waits on the `registered` signal. |
 | `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. A record's `settled` closes when it leaves `sent`. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
+
+### Client (`internal/client`), one process per command
+
+It knows nothing about channels, records or the shim: it sends one request and reads the frames the router pushes ([P-3a design](feature_design/p-3a-session-lifecycle.md)).
+
+| Object | File | Role |
+|---|---|---|
+| `Client`, `Config` | client.go | `New` validates the link socket path and the command's timeout; requests go to `link.ControlSocketPath`. Its errors are sentinels and the type `routerError` (an `error` frame); `cmd` maps any error to exit 1. Only `ErrRouterUnreachable` is exported, for `cmd`'s hint to start `serve`. |
+| `call` | control.go | Dials the control socket (a failure is `ErrRouterUnreachable`), sends one `request`, hands each `event` body to the caller, and returns the `result` body or a `routerError`. The timeout or a signal closes the connection, so the router stops the request too. |
+| `Notify` | notify.go | One `notify` request. A `written` result is success and `failed` is `errDeliveryFailed`. A connection that ends before the result, or the timeout, is `errNotConfirmed` with the event's record, unless that record already shows the outcome. Nothing is resent. |
 
 ### Session list (`internal/session`), in the router's process
 
@@ -287,6 +301,13 @@ How the shim ends:
 2. `nextObservation` (observation.go) waits for the snapshot, the channel's `done`, or the request's end.
 3. `observationOf` matches the channel's `ppid` with `Snapshot.Find` (session, snapshot.go). The handler then reads the counters and writes the response; returning cancels the subscription.
 
+### A client `notify` through the code
+
+1. `runNotify` (cmd, notify.go) parses the flags and the two arguments, then calls `Client.Notify` under the `--timeout` limit.
+2. `call` (client, control.go) dials `control.sock` and sends `request{op:"notify"}`.
+3. `controlNotify` (router, control.go) checks the request and calls `sendNotification`, the code behind the HTTP POST: the record, then the inline link write. It sends the record as an `event`, waits for the record's `settled` signal, and sends it again as the `result`.
+4. `Notify` turns the result into success or `errDeliveryFailed`, and `reportClient` prints it and returns the exit code.
+
 ### Disconnect through the code
 
 1. The shim exits, which closes its end of the link.
@@ -295,12 +316,13 @@ How the shim ends:
 ## Package layout (planned)
 
 ```
-cmd/yasdef-channel-router/  main: subcommands serve | channel | version, flags, signals, version variables
+cmd/yasdef-channel-router/  main: subcommands serve | channel | notify | version, flags, signals, exit codes, version variables
 internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
-internal/link/              frame types (link and control socket) and the NDJSON codec, shared by router and shim
+internal/link/              frame types (link and control socket) and the NDJSON codec, shared by router, shim and client
+internal/client/            client commands: one request on the control socket each
 internal/session/           Claude's session list, for the router only
 test/integration/           //go:build integration
 ```
 
-Dependency rule: `internal/shim` and `internal/router` never import each other. They share only `internal/link`. `internal/session` imports neither, and the shim never imports it.
+Dependency rule: `internal/shim` and `internal/router` never import each other. They share only `internal/link`. `internal/session` imports neither, and the shim never imports it. `internal/client` imports only `internal/link` and `internal/session`, and nothing imports it but `cmd`.

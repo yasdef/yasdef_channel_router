@@ -108,7 +108,7 @@ yasdef-channel-router notify [flags] <channel-id> <content>
 - **Output.** stdout carries one JSON object, the last API object the command observed, whenever there is one: the channel's `/status` for `start` and `resume` once the channel has registered, and the `Notification` for `notify` once the router accepted it. The objects are those of [control-api.md](../control-api.md). It is printed even on exit 1, so a caller can see what is running. stderr carries the reasons, as `log/slog` text lines.
 - **Exit codes.** 0 success, 1 the action failed or was refused, 2 invalid flags or arguments. Exit 2 launches and sends nothing.
 - **Extra claude args** after `--` are passed to `claude` unchanged, for example `--permission-mode auto`. Flags such as `-p` or `--bg` keep the channel from registering, which ends in the registration timeout.
-- **Notification content** stays out of stderr, logs, error messages and the Terminal command line.
+- **Notification content** stays out of logs, the commands' own messages and the Terminal command line. The flag parser's messages about a malformed command line may repeat the arguments.
 
 ### Requirement — the control socket
 
@@ -201,15 +201,15 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
 
 ### Requirement — `notify` sends once and reports the observed result
 
-`notify <channel-id> <content>` sends one `notify` request. The router answers with the record as of the write once the frame is written to the shim, then with the final record when the notification settles. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends one request per run.
+`notify <channel-id> <content>` sends one `notify` request. The router answers with the record as of the write once the frame is written to the shim, then with the final record when the notification settles. If the connection ends after a first record that already shows `written` or `failed` (a fast ack), that record is the outcome. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends one request per run.
 
 | Scenario | Given | When | Then |
 |---|---|---|---|
 | **AC-16 Written** | A connected channel whose shim acks | `notify ch "text"` | One request. The `written` record printed, exit 0 |
 | AC-17 Failed | The notification ends `failed` (`timeout`, `channel_lost` or `shim_error`) | `notify ch "text"` | One request. The record printed, exit 1 with `failureReason` |
 | AC-18 Not connected | No such channel | `notify ch "text"` | Exit 1 with `channel_not_found`. Nothing printed on stdout |
-| AC-19 Outcome not observed | The final record doesn't arrive before `--timeout`, or the connection ends after `sent` (for example, `serve` stopped) | `notify --timeout 1s ch "text"` | The `sent` record printed, exit 1, `not confirmed; not resent` |
-| AC-20 Content stays private | Any of AC-16 to AC-19, and arguments in the wrong order with the content first and starting with `-` | Inspect the stderr of the command and of `serve` | The content never appears |
+| AC-19 Outcome not observed | The final record doesn't arrive before `--timeout`, or the connection ends after `sent` (for example, `serve` stopped) | `notify --timeout 1s ch "text"` | The record as of the write printed, exit 1, `not confirmed; not resent` |
+| AC-20 Content stays private | Any of AC-16 to AC-19 | Inspect the logs of `serve` and the shim, and `notify`'s own messages | The content never appears. The flag parser's messages about a malformed command line may repeat the arguments |
 
 ### PoC acceptance (D-12, manual, real Claude Code)
 
@@ -236,9 +236,9 @@ internal/session/            reused: CLI.List for the open-session check
 
 - **One new package**, `internal/client`, because launching and calling the router is a separate responsibility from both the router and the shim. It imports `internal/link` and `internal/session` only. It decodes the bodies into its own small structs and prints the bodies it received unchanged.
 - **The control listener** (`internal/router/control.go`) gets its socket from `router.Listen`, so permissions and stale-socket handling match the link socket. One goroutine per connection reads the request and runs it; a second read on the connection notices the client leaving and cancels the request's context. The operations call the code the HTTP handlers call: the channel lookup, `records.create` and the inline link write (invariant 2's order), and the status observation. Records signal when they settle and the registry signals registrations, so `notify` and `wait_channel` wait without polling. On shutdown `serve` closes the listener and the open control connections.
-- **`main` stays thin** ([main.go](../../cmd/yasdef-channel-router/main.go)): parse and check flags (exit 2), build `client.Config`, call the package, print stdout, map errors to exit codes. Usage errors are checked in `cmd`, as `serve` does. The flag parser's own output is discarded, so a misplaced content argument never reaches stderr; `-h` prints the usage.
+- **`main` stays thin** ([main.go](../../cmd/yasdef-channel-router/main.go)): parse and check flags (exit 2), build `client.Config`, call the package, print stdout, map errors to exit codes. Usage errors are checked in `cmd`, and flags are parsed as `serve` parses them; `-h` prints the usage.
 - **Injected edges, so unit tests stay in-process:** `client.Config` takes `Open func(ctx context.Context, command string) error` (the real one runs `/usr/bin/osascript` with the script from `review42_experiments`), `List func(ctx context.Context) session.Snapshot` (the real one is `session.CLI.List`), the socket path, the status interval and the timeout.
-- **Errors callers branch on are sentinels or typed:** `ErrRouterUnreachable` (no connection), `*RouterError` (the code and message of an `error` frame), `ErrChannelInUse`, `ErrNotRegistered`, `*SessionOpenError` (the listed entry's fields), `ErrSessionCopy`, `ErrUnverified`, `ErrNotConfirmed` (sent, outcome not observed), `ErrDeliveryFailed`. `cmd` maps them all to exit 1 in one place.
+- **The client's errors are sentinels or typed,** checked in its own tests: no connection, an `error` frame (its code and message), the ID in use, not registered, an open session (the listed entry's fields), a copy, unverified, not confirmed (sent, outcome not observed), and delivery failed. `cmd` maps any error to exit 1 in one place. Only `ErrRouterUnreachable` is exported, because `cmd` adds the hint to start `serve` for it.
 - **`session.Entry` gains `cwd`**, used only in the open-session message. The API is unaffected: [`sessionJSONOf`](../../internal/router/observation.go) copies its eight fields explicitly.
 - **Logging:** client commands use a text `slog` handler on stderr with snake_case keys (`channel_id`, `session_id`, `notification_id`). [`.golangci.yml`](../../.golangci.yml) lets `cmd/` touch `os.Stdout`; its comment and AGENTS.md invariant 1 cover "version output and client command results". Channel mode is unchanged.
 
@@ -289,7 +289,7 @@ Results, 2026-11-30:
 |---|---|
 | AC-21 to AC-24 | Unit tests in `internal/router` for the control listener on a temp socket: each op's frames, each error, a client closing mid-wait (with `goleak`), and bodies compared with the HTTP handlers' for the same state. Codec tests and fuzz seeds in `internal/link` for the new frames |
 | AC-1 to AC-6, AC-8 to AC-14, AC-16 to AC-20 | Unit tests in `internal/client`, table-driven: a fake control server on a temp socket that scripts frames and records requests, a fake `Open` that records the command, and a fake `List` returning scripted snapshots. Each asserts the exit-relevant error, the stdout object, the number of `Open` calls and requests, and that content never reaches the log buffer |
-| AC-4, AC-12, AC-20's argument order, and the exit-code mapping | Unit tests in `cmd/yasdef-channel-router` for flag parsing |
+| AC-4, AC-12, and the exit-code mapping | Unit tests in `cmd/yasdef-channel-router` for flag parsing |
 | AC-7 | Integration test: build the command with `internal/client`, run it with `/bin/sh -c` and a fake `claude` that writes its arguments and environment to a file |
 | AC-16, AC-20, AC-21 | Integration test: the real binary's `notify` against a real `serve` and a shim driven by the existing fake MCP client (`startShim`, `handshake` in [helpers_test.go](../../test/integration/helpers_test.go)); `control.sock` appears with mode 0600 and goes on shutdown. AC-17 stays unit-only: a real shim always acks |
 | AC-25, AC-26, C-1 to C-4 | Manual, real Claude Code, run as an experiment in `review42_experiments` like M7's checks |

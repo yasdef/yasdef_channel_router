@@ -71,7 +71,7 @@ linters:
         - pattern: ^fmt\.Print.*$
           msg: stdout is the MCP transport in channel mode; log with log/slog to stderr
         - pattern: ^os\.Stdout$
-          msg: only cmd/ (version output) may touch os.Stdout; in channel mode the MCP SDK owns it
+          msg: only cmd/ (version output and client command results) may touch os.Stdout; in channel mode the MCP SDK owns it
         - pattern: ^(log\.(Print|Fatal|Panic).*|print|println)$
           msg: use the structured logger (log/slog)
     gocritic:
@@ -145,7 +145,7 @@ linters:
       - path: cmd/.*\.go
         linters:
           - gochecknoglobals
-      # cmd/ prints the `version` output.
+      # cmd/ prints the `version` output and client command results.
       - path: cmd/.*\.go
         text: os\.Stdout
         linters:
