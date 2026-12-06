@@ -15,7 +15,8 @@ import (
 )
 
 const (
-	// maxBodyBytes limits a request body (NFR-2).
+	// maxBodyBytes limits a request body, and the content of a control
+	// socket request (NFR-2).
 	maxBodyBytes = 64 << 10
 	// timeFormat is RFC 3339 in UTC with milliseconds (control-api.md).
 	timeFormat = "2006-01-02T15:04:05.000Z07:00"
@@ -47,13 +48,17 @@ type channelsJSON struct {
 }
 
 func (r *Router) getAllChannels(w http.ResponseWriter, _ *http.Request) error {
+	r.writeJSON(w, http.StatusOK, r.channelList())
+	return nil
+}
+
+func (r *Router) channelList() channelsJSON {
 	chs := r.channels.list()
 	out := channelsJSON{Channels: make([]channelJSON, 0, len(chs))}
 	for _, ch := range chs {
 		out.Channels = append(out.Channels, channelJSONOf(ch))
 	}
-	r.writeJSON(w, http.StatusOK, out)
-	return nil
+	return out
 }
 
 type countersJSON struct {
@@ -71,18 +76,27 @@ type channelStatusJSON struct {
 	observationJSON
 }
 
-// requestStatusByChannelID waits for a snapshot taken after the channel
-// registered, so a new channel never gets an older answer (P-2).
 func (r *Router) requestStatusByChannelID(w http.ResponseWriter, req *http.Request) error {
 	ch, err := r.lookupChannel(req)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(req.Context())
+	out, err := r.channelStatus(req.Context(), ch)
+	if err != nil {
+		return err
+	}
+	r.writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// channelStatus waits for a snapshot taken after the channel registered, so
+// a new channel never gets an older answer (P-2).
+func (r *Router) channelStatus(ctx context.Context, ch *channel) (channelStatusJSON, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s, err := nextObservation(ctx, ch, r.sessions.Subscribe(ctx, ch.connectedAt))
 	if err != nil {
-		return err
+		return channelStatusJSON{}, err
 	}
 	stats := ch.snapshot() // after the wait, so the counters are current
 	out := channelStatusJSON{
@@ -97,8 +111,7 @@ func (r *Router) requestStatusByChannelID(w http.ResponseWriter, req *http.Reque
 	if !stats.lastWrittenAt.IsZero() {
 		out.Notifications.LastWrittenAt = new(formatTime(stats.lastWrittenAt))
 	}
-	r.writeJSON(w, http.StatusOK, out)
-	return nil
+	return out, nil
 }
 
 type notifyRequest struct {
@@ -134,8 +147,6 @@ func notificationJSONOf(rec record) notificationJSON {
 	return out
 }
 
-// notifyChannelByChannelID creates the record before writing the frame, so a
-// fast ack always finds it (architecture.md, Notify).
 func (r *Router) notifyChannelByChannelID(w http.ResponseWriter, req *http.Request) error {
 	content, err := readNotifyRequest(w, req)
 	if err != nil {
@@ -145,18 +156,27 @@ func (r *Router) notifyChannelByChannelID(w http.ResponseWriter, req *http.Reque
 	if err != nil {
 		return err
 	}
+	rec, err := r.sendNotification(ch, content)
+	if err != nil {
+		return err
+	}
+	r.writeJSON(w, http.StatusAccepted, notificationJSONOf(r.records.snapshot(rec)))
+	return nil
+}
 
+// sendNotification creates the record before writing the frame, so a fast
+// ack always finds it (architecture.md, Notify).
+func (r *Router) sendNotification(ch *channel, content string) (*record, error) {
 	rec := r.records.create(ch, len(content))
 	if err := ch.link.send(link.Notify{ID: rec.id, Content: content}); err != nil {
 		r.records.finish(rec, stateFailed, reasonChannelLost)
 		// Its reader then sees the link closed and removes the channel.
 		ch.link.close()
 		r.logger.Warn("link write failed", slog.String("channel_id", ch.id), slog.Any("error", err))
-		return &apiError{code: codeChannelLost, message: "writing to channel " + ch.id + " failed; the channel was removed"}
+		return nil, &apiError{code: codeChannelLost, message: "writing to channel " + ch.id + " failed; the channel was removed"}
 	}
 	r.records.armTimeout(rec)
-	r.writeJSON(w, http.StatusAccepted, notificationJSONOf(r.records.snapshot(rec)))
-	return nil
+	return rec, nil
 }
 
 func readNotifyRequest(w http.ResponseWriter, req *http.Request) (string, error) {
@@ -203,7 +223,10 @@ func (r *Router) getNotificationByID(w http.ResponseWriter, req *http.Request) e
 }
 
 func (r *Router) lookupChannel(req *http.Request) (*channel, error) {
-	id := req.PathValue("channelId")
+	return r.channelByID(req.PathValue("channelId"))
+}
+
+func (r *Router) channelByID(id string) (*channel, error) {
 	ch, ok := r.channels.get(id)
 	if !ok {
 		return nil, channelNotFound(id)

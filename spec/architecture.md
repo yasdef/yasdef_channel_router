@@ -6,6 +6,7 @@
                          ┌──────────────── router: `serve` ────────────────┐
  coordinator ──HTTP────▶ │  HTTP API ── channel registry ── notification   │
  (Python, curl)  :8790   │                 │                 records      │
+ client commands ──────▶ │  control listener (control.sock) ─┘             │
                          │        link listener (router.sock)              │
                          └────────────────────┬────────────────────────────┘
                                               │ NDJSON, one connection per shim
@@ -23,6 +24,7 @@
 | HTTP API | router | Six operations, one of them an event stream; the `Host` and `Content-Type` guards; the error envelope |
 | Channel registry | router | A map from channel ID to link connection, holding connected channels only |
 | Notification records | router | Notification states, ack timeouts, a cap of 1000 records |
+| Control listener | router | Accepts client commands on `control.sock`: one request per connection, answered through the same code as the HTTP API |
 | Link listener | router | Accepts shim connections on the Unix socket; one reader goroutine per connection |
 | Session resolver | router | One shared observation of `claude agents --json` for every reader |
 | MCP server | shim | MCP over stdio (official Go SDK), the channel capability, `instructions`, writing channel notifications |
@@ -33,7 +35,7 @@
 ### Router startup
 
 1. Bind the HTTP listener, which must be a loopback address. If the port is taken (another router, for example), exit 1. This bind doubles as the single-instance check.
-2. Create the socket directory with mode 0700 if it's missing. Remove any stale socket file, bind the socket, and set it to mode 0600. Anything else at that path is an error, and so is a socket something still listens on (another router on another port): exit 1.
+2. Create the socket directory with mode 0700 if it's missing. Remove any stale socket file, bind the socket, and set it to mode 0600. Anything else at that path is an error, and so is a socket something still listens on (another router on another port): exit 1. Then bind `control.sock` in the same directory by the same rules.
 3. Log `router started` and start the session resolver. `claude` isn't looked up at startup: delivery doesn't need it. `GET /healthz` now returns 200.
 
 ### Registration
@@ -68,6 +70,23 @@ Claude Code: <channel source="yasdef_channel">content</channel>
 ```
 
 The record is created **before** the frame is written, so a fast `ack` always finds it.
+
+### Client request over the control socket (P-3a)
+
+```
+client command ──connect control.sock──▶ router
+client ── request{op, channelId, content} ──▶ router
+router: decode; a bad frame, unknown op, missing field or content over 64 KiB → error{code} and close
+router: run the op through the code the HTTP handlers call:
+        channels     → result{channel list}
+        wait_channel → wait for the registry's registration signal → result{list entry}
+        status       → the status flow below → result{status}
+        notify       → the notify flow above (record, then the inline link write)
+                       → event{Notification}, wait for the record's settle signal → result{Notification}
+router: log op, channel_id, outcome, duration, then close
+```
+
+One goroutine per connection runs the request. A second goroutine reads the connection again: the client closing its end, or sending anything more, cancels the request, which then ends without a final frame. The waits use signals, not polling: the registry closes and replaces a channel on every registration, and a record closes its `settled` channel when it leaves `sent`. A notification whose client left still settles as usual.
 
 ### Session lookup: one call, many readers (P-2)
 
@@ -144,7 +163,7 @@ An `error` frame counts as a failed attempt. A retry that succeeds resets the ru
 
 ### Shutdown (SIGINT or SIGTERM)
 
-Stop the session resolver, which releases its subscribers at once, and the HTTP server (`http.Server.Shutdown`, at most 5 s). `Shutdown` doesn't end event streams by itself; the closed subscriptions do, so open streams end silently well within the limit. Wait for both. Close the link listener and all links; shims then follow D-7. Remove the socket file and exit 0. Notification records are discarded (D-5).
+Stop the session resolver, which releases its subscribers at once, the HTTP server (`http.Server.Shutdown`, at most 5 s), and the control listener, which closes its open connections without a final frame. `Shutdown` doesn't end event streams by itself; the closed subscriptions do, so open streams end silently well within the limit. Wait for all three. Close the link listener and all links; shims then follow D-7. Remove both socket files and exit 0. Notification records are discarded (D-5).
 
 ## Notification lifecycle
 
@@ -176,6 +195,7 @@ Stop the session resolver, which releases its subscribers at once, and the HTTP 
 | Limit | Value |
 |---|---|
 | HTTP request body (so the content too) | 64 KiB |
+| Content of a control socket request | 64 KiB |
 | Link frame | 1 MiB |
 | Notification records kept | 1000 (the oldest is dropped) |
 | Ack timeout | 5 s (`--ack-timeout`) |
@@ -200,19 +220,20 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | Subcommand | Calls | Configuration |
 |---|---|---|
 | `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
-| `serve` | `router.Listen`, `ServeLinks`, `ServeAPI`, `session.Resolver.Run` | Flags |
+| `serve` | `router.Listen` (twice: `router.sock` and `link.ControlSocketPath`), `ServeLinks`, `ServeControl`, `ServeAPI`, `session.Resolver.Run` | Flags |
 | `version` | — | — |
 
-`defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, and `ValidChannelID`.
+`defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, `ValidChannelID`, and `ControlSocketPath`, the one rule for where `control.sock` lives.
 
 ### Router (`internal/router`), one process
 
 | Object | File | Role |
 |---|---|---|
 | `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout, and the `SessionSource` (the session resolver, a fake in tests). |
-| HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five JSON handlers. events.go: the event stream; `statusRecorder.Unwrap` lets it flush through the request log. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields (shared by both endpoints), and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
-| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. |
-| `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. |
+| HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five JSON handlers, and the functions behind them that the control listener calls too. events.go: the event stream; `statusRecorder.Unwrap` lets it flush through the request log. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields (shared by both endpoints), and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
+| Control listener | control.go | `ServeControl` accepts; `serveControl` reads one request, starts the client-leave watcher, runs the op through `channelList`, `waitRegistered`, `channelStatus` or `sendNotification` (the functions behind the HTTP handlers in api.go), sends the frames, logs and closes. |
+| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. `waitRegistered` waits on the `registered` signal. |
+| `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. A record's `settled` closes when it leaves `sent`. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
 
 ### Session list (`internal/session`), in the router's process
@@ -275,9 +296,9 @@ How the shim ends:
 
 ```
 cmd/yasdef-channel-router/  main: subcommands serve | channel | version, flags, signals, version variables
-internal/router/            HTTP API and guards, channel registry, notification records, link listener
+internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
-internal/link/              frame types and the NDJSON codec, shared by router and shim
+internal/link/              frame types (link and control socket) and the NDJSON codec, shared by router and shim
 internal/session/           Claude's session list, for the router only
 test/integration/           //go:build integration
 ```

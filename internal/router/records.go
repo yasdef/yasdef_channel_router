@@ -33,6 +33,8 @@ type record struct {
 	sentAt       time.Time
 	doneAt       time.Time // when written or failed
 	timer        *time.Timer
+	// settled is closed when the record leaves sent.
+	settled chan struct{}
 }
 
 // records holds notifications in insertion order. They outlive their
@@ -65,6 +67,7 @@ func (rs *records) create(ch *channel, contentBytes int) *record {
 		contentBytes: contentBytes,
 		state:        stateSent,
 		sentAt:       time.Now(),
+		settled:      make(chan struct{}),
 	}
 
 	rs.mu.Lock()
@@ -108,6 +111,7 @@ func (rs *records) finish(rec *record, state, reason string) bool {
 	if rec.timer != nil {
 		rec.timer.Stop()
 	}
+	close(rec.settled)
 	rs.mu.Unlock()
 
 	rec.ch.countOutcome(state, rec.doneAt)

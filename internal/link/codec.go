@@ -91,6 +91,12 @@ func parse(line []byte) (Frame, error) {
 		return parseAs[Notify](line)
 	case TypeAck:
 		return parseAs[Ack](line)
+	case TypeRequest:
+		return parseAs[Request](line)
+	case TypeEvent:
+		return parseAs[Event](line)
+	case TypeResult:
+		return parseAs[Result](line)
 	default:
 		// The value isn't quoted: it is peer input and may be large.
 		return nil, ErrUnknownType

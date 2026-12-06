@@ -167,14 +167,15 @@ func entry(pid int, sessionID string) session.Entry {
 
 type testRouter struct {
 	*Router
-	socket string
-	api    *httptest.Server
-	logs   *syncBuffer
-	source *fakeSessions
+	socket  string
+	control string
+	api     *httptest.Server
+	logs    *syncBuffer
+	source  *fakeSessions
 }
 
-// startRouter runs a router with its link listener and API until the test
-// ends. configure, if not nil, runs before anything is served.
+// startRouter runs a router with its link listener, control listener and API
+// until the test ends. configure, if not nil, runs before anything is served.
 func startRouter(t *testing.T, ackTimeout time.Duration, configure func(*Router)) *testRouter {
 	t.Helper()
 	logs := &syncBuffer{}
@@ -193,17 +194,23 @@ func startRouter(t *testing.T, ackTimeout time.Duration, configure func(*Router)
 	path := socketPath(t)
 	ln, err := Listen(t.Context(), path)
 	require.NoError(t, err)
+	control := link.ControlSocketPath(path)
+	controlLn, err := Listen(t.Context(), control)
+	require.NoError(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
 	go func() { served <- r.ServeLinks(ctx, ln) }()
+	controlServed := make(chan error, 1)
+	go func() { controlServed <- r.ServeControl(ctx, controlLn) }()
 
 	api := httptest.NewServer(r.handler())
 	t.Cleanup(func() {
 		api.Close()
 		cancel()
+		require.NoError(t, <-controlServed)
 		require.NoError(t, <-served)
 	})
-	return &testRouter{Router: r, socket: path, api: api, logs: logs, source: source}
+	return &testRouter{Router: r, socket: path, control: control, api: api, logs: logs, source: source}
 }
 
 // call sends a request to the API and returns the status and the body.

@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/yasdef/yasdef_channel_router/internal/link"
 	"github.com/yasdef/yasdef_channel_router/internal/router"
 	"github.com/yasdef/yasdef_channel_router/internal/session"
 )
@@ -154,17 +155,24 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 	// Closing the listener removes the socket file. ServeLinks closes it too,
 	// but asynchronously when accepting fails.
 	defer func() { _ = linkLn.Close() }()
+	controlSocket := link.ControlSocketPath(cfg.socket)
+	controlLn, err := router.Listen(ctx, controlSocket)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = controlLn.Close() }()
 
 	logger.Info("router started",
 		slog.String("listen", apiLn.Addr().String()),
 		slog.String("socket", cfg.socket),
+		slog.String("control_socket", controlSocket),
 		slog.String("version", version),
 		slog.String("commit", commit))
 
 	apiCtx, stopAPI := context.WithCancel(ctx)
 	defer stopAPI()
-	// Links stay up until the API has shut down, so requests in flight can
-	// still write to them.
+	// Links stay up until the API and the control socket have shut down, so
+	// requests in flight can still write to them.
 	linkCtx, stopLinks := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopLinks()
 
@@ -177,13 +185,19 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 	}()
 
 	apiDone := make(chan error, 1)
+	controlDone := make(chan error, 1)
 	linksDone := make(chan error, 1)
-	// Both end when their context is cancelled. A failure in either cancels
+	// All three end when their context is cancelled. A failure in any cancels
 	// apiCtx, which stops the router as a signal would.
 	go func() {
 		err := r.ServeAPI(apiCtx, apiLn)
 		stopAPI()
 		apiDone <- err
+	}()
+	go func() {
+		err := r.ServeControl(apiCtx, controlLn)
+		stopAPI()
+		controlDone <- err
 	}()
 	go func() {
 		err := r.ServeLinks(linkCtx, linkLn)
@@ -196,9 +210,10 @@ func serve(ctx context.Context, cfg serveConfig, logger *slog.Logger) error {
 		logger.Info("router stopping")
 	}
 	apiErr := <-apiDone
+	controlErr := <-controlDone
 	<-sessionsDone
 	stopLinks()
-	return errors.Join(apiErr, <-linksDone)
+	return errors.Join(apiErr, controlErr, <-linksDone)
 }
 
 // newSessionResolver doesn't look for bin: delivery works without Claude

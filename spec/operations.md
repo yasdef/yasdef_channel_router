@@ -20,7 +20,7 @@ Invalid values exit with code 2 and a message naming the setting.
 | Flag | Default | Notes |
 |---|---|---|
 | `--listen` | `127.0.0.1:8790` | Must be a loopback IP literal (`127.0.0.0/8` or `::1`) with a port; a host name such as `localhost` is refused, since it could resolve elsewhere. The `Host` guard accepts any loopback IP, so every allowed address is reachable (control-api.md). |
-| `--socket` | `~/.yasdef/channel_router/router.sock` | Its directory is created with mode 0700 if missing. Socket paths are limited to about 104 bytes on macOS. |
+| `--socket` | `~/.yasdef/channel_router/router.sock` | The link socket. Its directory is created with mode 0700 if missing, and the control socket, `control.sock`, goes next to it. Socket paths are limited to about 104 bytes on macOS. |
 | `--claude-bin` | `claude` | The Claude Code executable that session lookups run, as `<claude-bin> agents --json`: a path, or a name on the router's `PATH`. Empty exits 2. A missing executable doesn't stop the router from starting, because delivery doesn't need it; lookups fail with `claude_cli_not_found`. |
 | `--ack-timeout` | `5s` | How long a notification may stay `sent` before it becomes `failed: timeout`. It also limits each write to a shim's link: a write that takes longer closes the link (502 `channel_lost`). |
 | `--log-level` | `info` | `debug`, `info`, `warn`, or `error` |
@@ -40,7 +40,12 @@ Set through environment variables, in the `env` block of the session's MCP confi
 
 ## Files
 
-There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It's created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at that path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. The router writes nothing else. The `claude agents --json` it runs may create `.claude.json` in an empty Claude Code configuration directory.
+There are two sockets, both mode 0600 in the 0700 directory:
+
+- `~/.yasdef/channel_router/router.sock`, the link socket that shims connect to (`--socket`).
+- `control.sock` in the same directory, which the client commands use ([control-api.md](control-api.md#control-socket)).
+
+Each is created at startup, after any stale socket is removed, and deleted on clean shutdown. If something other than a socket is at either path, or a socket that another router still listens on, `serve` refuses to remove it and exits 1. The router writes nothing else. The `claude agents --json` it runs may create `.claude.json` in an empty Claude Code configuration directory.
 
 ## Security model
 
@@ -48,7 +53,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
 - **Web pages:** the realistic outside threat. It's blocked by the `Host` check (DNS rebinding) and by requiring `application/json` on POST (blind cross-site POSTs). No CORS headers are sent.
 - **Network exposure:** HTTP binds a loopback address only.
 - **HTTP server:** `ReadHeaderTimeout` 5 s and the 64 KiB body limit. Panics are recovered into 500 `internal`.
-- **Link:** socket mode 0600 inside a 0700 directory. A shim can only receive notifications for its own channel.
+- **Link and control socket:** both sockets are mode 0600 inside a 0700 directory, so only the operator's user can reach them. A shim can only receive notifications for its own channel. Control socket content is limited to 64 KiB.
 - **Data handling:** notification content is never logged at any level, debug included; logs record `content_bytes`. This applies to the shim as well: Claude Code stores an MCP server's stderr in its own debug log, so shim logs end up under `~/.claude/debug`. Debug logs may record JSON-RPC method names, the negotiated protocol version, and client info, but never message parameters. The SDK's `LoggingTransport` is therefore not used (it logs whole messages). The SDK's own log lines are kept only at `warn` and above: at `info`, go-sdk v1.8.0 logs values from incoming messages verbatim (the level in `logging/setLevel`).
 
 ## Logging
@@ -60,6 +65,7 @@ There is only the socket, `~/.yasdef/channel_router/router.sock` (mode 0600). It
   - `router started` and `router stopping`
   - `channel registered`, `channel removed`, and `channel rejected`
   - `notification sent`, `notification written`, and `notification failed`
+  - `control request`, for every request on the control socket, with `op`, `channel_id`, `outcome` (`result`, an error code, or `no_response` when the client left or the router stopped first) and `duration`
   - every API request, with method, path, status, and duration. An event stream is logged when it ends, so its duration is how long it was open. Status 0 means the request ended without a response: its client left, or the router stopped while it waited for a session lookup.
 - Logged at `warn`: `session lookup failed`, when the failure's `reason` changes, with the CLI's `exit_status` if it exited. The CLI's output and stderr are never logged.
 

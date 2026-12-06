@@ -2,6 +2,7 @@ package router
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"slices"
 	"sync"
@@ -69,10 +70,12 @@ type registry struct {
 	mu       sync.RWMutex
 	channels map[string]*channel
 	lastSeq  uint64
+	// registered is closed and replaced on each registration.
+	registered chan struct{}
 }
 
 func newRegistry() *registry {
-	return &registry{channels: make(map[string]*channel)}
+	return &registry{channels: make(map[string]*channel), registered: make(chan struct{})}
 }
 
 // register adds ch, or returns errChannelIDInUse while another connection
@@ -87,7 +90,27 @@ func (r *registry) register(ch *channel) error {
 	ch.seq = r.lastSeq
 	ch.done = make(chan struct{})
 	r.channels[ch.id] = ch
+	close(r.registered)
+	r.registered = make(chan struct{})
 	return nil
+}
+
+// waitRegistered returns the channel with this ID once it is registered.
+func (r *registry) waitRegistered(ctx context.Context, id string) (*channel, error) {
+	for {
+		r.mu.RLock()
+		ch, ok := r.channels[id]
+		next := r.registered
+		r.mu.RUnlock()
+		if ok {
+			return ch, nil
+		}
+		select {
+		case <-next:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 }
 
 // remove deletes ch's ID only while it still maps to ch, so a stale cleanup

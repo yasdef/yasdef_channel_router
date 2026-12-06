@@ -26,6 +26,12 @@ func TestRoundTrip(t *testing.T) {
 		{"notify", Notify{ID: "5f3a", Content: "line 1\nline 2"}, `{"type":"notify","id":"5f3a","content":"line 1\nline 2"}`},
 		{"ack", Ack{ID: "5f3a"}, `{"type":"ack","id":"5f3a"}`},
 		{"ack with error", Ack{ID: "5f3a", Error: "broken pipe"}, `{"type":"ack","id":"5f3a","error":"broken pipe"}`},
+		// The control socket's forms are the ones in control-api.md.
+		{"request", Request{Op: "notify", ChannelID: "reviewer", Content: "Review the diff."}, `{"type":"request","op":"notify","channelId":"reviewer","content":"Review the diff."}`},
+		{"request without fields", Request{Op: "channels"}, `{"type":"request","op":"channels"}`},
+		{"event", Event{Body: []byte(`{"state":"sent"}`)}, `{"type":"event","body":{"state":"sent"}}`},
+		{"result", Result{Body: []byte(`{"channels":[]}`)}, `{"type":"result","body":{"channels":[]}}`},
+		{"control error", Error{Code: "channel_not_found", Message: "gone"}, `{"type":"error","code":"channel_not_found","message":"gone"}`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -118,6 +124,12 @@ func TestEncodeWriteError(t *testing.T) {
 	require.ErrorIs(t, err, errWrite)
 }
 
+func TestControlSocketPath(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "/run/ycr/control.sock", ControlSocketPath("/run/ycr/router.sock"))
+}
+
 func TestValidChannelID(t *testing.T) {
 	t.Parallel()
 
@@ -158,14 +170,19 @@ func FuzzDecodeFrame(f *testing.F) {
 				return
 			}
 
-			var buf bytes.Buffer
-			require.NoError(t, NewEncoder(&buf).Encode(frame))
-			again, err := NewDecoder(&buf).Decode()
+			// Encoding compacts and escapes a body, so the second encoding,
+			// not the decoded frame, must match the first.
+			var first bytes.Buffer
+			require.NoError(t, NewEncoder(&first).Encode(frame))
+			want := first.String()
+			again, err := NewDecoder(&first).Decode()
 			if errors.Is(err, ErrFrameTooLarge) {
 				continue // re-encoding escapes characters such as '<', so it may grow
 			}
 			require.NoError(t, err)
-			require.Equal(t, frame, again)
+			var second bytes.Buffer
+			require.NoError(t, NewEncoder(&second).Encode(again))
+			require.Equal(t, want, second.String())
 		}
 	})
 }

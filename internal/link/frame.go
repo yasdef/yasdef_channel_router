@@ -1,10 +1,12 @@
-// Package link implements the shim ↔ router protocol (channel-shim.md §2):
+// Package link implements the shim ↔ router protocol (channel-shim.md §2)
+// and the frames of the router's control socket (control-api.md):
 // newline-delimited JSON frames over a Unix socket, distinguished by a
 // "type" field.
 package link
 
 import (
 	"encoding/json"
+	"path/filepath"
 	"regexp"
 )
 
@@ -15,6 +17,11 @@ const (
 	TypeError  = "error"
 	TypeNotify = "notify"
 	TypeAck    = "ack"
+
+	// Control socket frames (control-api.md, Control socket). Error is shared.
+	TypeRequest = "request"
+	TypeEvent   = "event"
+	TypeResult  = "result"
 )
 
 // Codes carried by an Error frame.
@@ -23,7 +30,8 @@ const (
 	CodeInvalidChannelID = "invalid_channel_id"
 )
 
-// Frame is one of Hello, OK, Error, Notify or Ack.
+// Frame is one of Hello, OK, Error, Notify or Ack on the link, or Request,
+// Event, Result or Error on the control socket.
 type Frame interface {
 	frameType() string
 }
@@ -59,11 +67,32 @@ type Ack struct {
 	Error string `json:"error,omitempty"`
 }
 
-func (Hello) frameType() string  { return TypeHello }
-func (OK) frameType() string     { return TypeOK }
-func (Error) frameType() string  { return TypeError }
-func (Notify) frameType() string { return TypeNotify }
-func (Ack) frameType() string    { return TypeAck }
+// Request is a client's only frame on a control connection.
+type Request struct {
+	Op        string `json:"op"`
+	ChannelID string `json:"channelId,omitempty"`
+	Content   string `json:"content,omitempty"`
+}
+
+// Event carries an intermediate API object of a control request.
+type Event struct {
+	Body json.RawMessage `json:"body"`
+}
+
+// Result carries the final API object of a control request. The router
+// closes the connection after sending it.
+type Result struct {
+	Body json.RawMessage `json:"body"`
+}
+
+func (Hello) frameType() string   { return TypeHello }
+func (OK) frameType() string      { return TypeOK }
+func (Error) frameType() string   { return TypeError }
+func (Notify) frameType() string  { return TypeNotify }
+func (Ack) frameType() string     { return TypeAck }
+func (Request) frameType() string { return TypeRequest }
+func (Event) frameType() string   { return TypeEvent }
+func (Result) frameType() string  { return TypeResult }
 
 // MarshalJSON adds the "type" field.
 func (f Hello) MarshalJSON() ([]byte, error) {
@@ -106,6 +135,39 @@ func (f Ack) MarshalJSON() ([]byte, error) {
 		Type string `json:"type"`
 		plain
 	}{TypeAck, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Request) MarshalJSON() ([]byte, error) {
+	type plain Request
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeRequest, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Event) MarshalJSON() ([]byte, error) {
+	type plain Event
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeEvent, plain(f)})
+}
+
+// MarshalJSON adds the "type" field.
+func (f Result) MarshalJSON() ([]byte, error) {
+	type plain Result
+	return json.Marshal(struct {
+		Type string `json:"type"`
+		plain
+	}{TypeResult, plain(f)})
+}
+
+// ControlSocketPath is the control socket next to the link socket, so one
+// --socket flag picks the router (D-15).
+func ControlSocketPath(linkSocket string) string {
+	return filepath.Join(filepath.Dir(linkSocket), "control.sock")
 }
 
 var channelIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)

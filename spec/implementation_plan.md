@@ -581,7 +581,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
   - `/exit` it, then `claude --resume <its session ID>` the same way (C-2):
     `/status` must report the same `sessionId` once the channel registers.
   - Record both answers in the design with the Claude Code version.
-- [ ] **The control socket in the router.** (AC-21 to AC-24)
+- [x] **The control socket in the router.** (AC-21 to AC-24)
   - Code: the frames `Request`, `Event` and `Result` in `internal/link`
     (`Error` is shared); new `internal/router/control.go` with the listener
     on `control.sock` next to the link socket (through `router.Listen`) and
@@ -628,7 +628,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     stderr).
   - Integration test: the real binary's `notify` against a real `serve` and
     a shim driven by the fake MCP client (AC-16, AC-20).
-  - Spec, in the same change: FR-10 (client commands) and the glossary in
+  - Spec, in the same change: FR-11 (client commands) and the glossary in
     README.md; `internal/client`, its code map and dependency rule in
     architecture.md; `notify`, output, exit codes and troubleshooting in
     operations.md; AGENTS.md's layout and invariants 1 and 8; the `cmd/`

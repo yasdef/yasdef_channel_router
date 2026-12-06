@@ -133,7 +133,7 @@ router closes the connection
 | `channels` | — | `result`: the channel list, as `GET /v1/channels` | — |
 | `wait_channel` | `channelId` | `result`: the channel's list entry, once it is registered | `invalid_request` |
 | `status` | `channelId` | `result`: the channel's status, as `GET /v1/channels/{id}/status`, with the same wait for the session observation | `channel_not_found` |
-| `notify` | `channelId`, `content` | `event`: the `Notification` in `sent`, once the frame is written to the shim. `result`: the `Notification` in `written` or `failed` | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body (it may already be `written` or `failed`). `result`: the `Notification` in `written` or `failed` | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
 
 A malformed frame, an unknown op, a missing field or empty content is `invalid_request`.
 
@@ -201,7 +201,7 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
 
 ### Requirement — `notify` sends once and reports the observed result
 
-`notify <channel-id> <content>` sends one `notify` request. The router answers with the `sent` record once the frame is written to the shim, then with the final record when the notification settles. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends one request per run.
+`notify <channel-id> <content>` sends one `notify` request. The router answers with the record as of the write once the frame is written to the shim, then with the final record when the notification settles. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends one request per run.
 
 | Scenario | Given | When | Then |
 |---|---|---|---|

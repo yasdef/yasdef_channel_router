@@ -62,7 +62,8 @@ Breaking one of these is a defect even if the tests pass.
    events, so the router must never claim more, in API fields, logs, or docs.
 4. **Local only, guarded against web pages.** HTTP binds loopback only, the
    `Host` header is checked, and POST bodies must be `application/json`. There
-   is no token, by design (D-2). The socket is 0600 inside a 0700 directory.
+   is no token, by design (D-2). The link socket and the control socket are
+   0600 inside a 0700 directory.
    Notification content is never logged, at any level, in either process. No
    `mcp.LoggingTransport` outside the M0 spike.
 5. **The shim's failure behaviour is the spec's.** Exit 2 on a bad channel
@@ -80,9 +81,9 @@ Breaking one of these is a defect even if the tests pass.
 
 ```
 cmd/yasdef-channel-router/  subcommands serve | channel | version; flags, signals, exit codes, version variables
-internal/router/            HTTP API and guards, channel registry, notification records, link listener
+internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
-internal/link/              frame types and the NDJSON codec
+internal/link/              frame types (link and control socket) and the NDJSON codec
 internal/session/           Claude's session list: runs and parses `claude agents --json`
 test/integration/           //go:build integration
 spec/                       design of record
@@ -170,4 +171,5 @@ separate responsibility.
 - Prefer simple, approval-friendly shell commands: plain `git` invocations
   rather than compound wrappers with `&&`, pipes, or `sh -c`, so saved command
   approvals stay reusable.
+- always ask user before commit changes unless user explicitly ask you implement and commit
 - never merge anything to main or master branch, only user (human operator) can do it, it's non-negotiable contract

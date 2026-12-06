@@ -41,9 +41,10 @@
     - rejecting a duplicate ID, while re-registering the same ID after its connection closed succeeds, and a stale cleanup never removes a newer registration;
     - a POST during registration, made deterministic with an unexported test hook between the registry insert and the `ok` write: the shim side reads `ok` first, then `notify`;
     - removing a channel on disconnect;
+    - the control socket (P-3a), on a temp socket: its mode and its removal; each op's frames (`channels`, `wait_channel` before and after registration, `status`, `notify` ending `written`, `shim_error`, `channel_lost` and `timeout`); each error, with nothing reaching the shim; bodies equal to the HTTP responses for the same state; a client closing while it waits, checked with `goleak`, after which the notification still settles; shutdown while a request waits; and content never in the log;
     - with a fake session source (P-2): matching by parent PID only, the exact `session` and `sessionResolution` JSON, each failure reason, no lookup for an unknown channel or for the other operations, delivery while a lookup blocks, the subscription's time and cancellation, a disconnect or shutdown while waiting, and the event stream's first event, changes, reconnect, end on disconnect and on shutdown.
   - **`session`:** parsing (an entry without `pid` never matches, broken JSON fails as a whole), classifying CLI failures, and the resolver's sharing, reuse, spacing and shutdown with millisecond intervals.
-  - **`link`:** the frame codec (round trip, invalid JSON, oversized frame, unknown type).
+  - **`link`:** the frame codec (round trip of the link and control socket frames, invalid JSON, oversized frame, unknown type).
   - **`shim`:**
     - the `initialize` result (capability and `instructions`);
     - the exact bytes of `notifications/claude/channel`;
@@ -54,7 +55,7 @@
 
 ## Fuzz test
 
-- `FuzzDecodeFrame` in `internal/link`. Seed corpus in `testdata/fuzz/`, which `make test` runs; crashes found by fuzzing are committed there.
+- `FuzzDecodeFrame` in `internal/link`. It checks that encoding a decoded frame is stable: a second round gives the same bytes (an `event` or `result` body is compacted when encoded). Seed corpus in `testdata/fuzz/`, which `make test` runs, with a seed for every frame type; crashes found by fuzzing are committed there.
 - `make fuzz PKG=./internal/link TARGET=FuzzDecodeFrame` runs a longer fuzz session by hand.
 
 ## Integration tests (`make test-integration`, build tag `integration`)

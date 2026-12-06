@@ -185,10 +185,14 @@ func TestServeStopsCleanly(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- serve(ctx, cfg, slog.New(slog.DiscardHandler)) }()
 
+	control := filepath.Join(filepath.Dir(cfg.socket), "control.sock")
 	require.Eventually(t, func() bool {
-		_, err := os.Stat(cfg.socket)
+		_, err := os.Stat(control)
 		return err == nil
 	}, 5*time.Second, 10*time.Millisecond)
+	info, err := os.Stat(control)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	cancel()
 
 	select {
@@ -198,6 +202,7 @@ func TestServeStopsCleanly(t *testing.T) {
 		require.FailNow(t, "serve did not stop")
 	}
 	assert.NoFileExists(t, cfg.socket)
+	assert.NoFileExists(t, control)
 }
 
 func TestServeBindFailures(t *testing.T) {

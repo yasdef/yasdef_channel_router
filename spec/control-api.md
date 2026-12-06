@@ -1,6 +1,6 @@
 # Control API (v1)
 
-The exact schemas are in [openapi.yaml](../openapi.yaml) at the repository root. This document covers behaviour, errors, and examples.
+The exact schemas are in [openapi.yaml](../openapi.yaml) at the repository root. This document covers behaviour, errors, and examples, and the [control socket](#control-socket) that the client commands use.
 
 ## Operations
 
@@ -174,6 +174,34 @@ Records outlive their channel, so the state stays readable after a disconnect.
 | `unsupported_media_type` | 415 | POST body isn't `application/json` |
 | `channel_lost` | 502 | Writing to the shim failed or timed out |
 | `internal` | 500 | A bug; logged by the router |
+
+## Control socket
+
+The client commands (`session start`, `session resume`, `notify`) reach the router through `control.sock`, a Unix socket in the link socket's directory, mode 0600 inside the 0700 directory ([P-3a](feature_design/p-3a-session-lifecycle.md), D-15). It carries the link codec's frames: one JSON object per line, each at most 1 MiB. The HTTP API and `openapi.yaml` are unaffected: both doors call the same router code.
+
+Each connection carries one request:
+
+```
+client → {"type":"request","op":"notify","channelId":"reviewer","content":"Review the diff."}
+router → {"type":"event","body":{"notificationId":"5f3a…","channelId":"reviewer","state":"sent",…}}
+router → {"type":"result","body":{"notificationId":"5f3a…","channelId":"reviewer","state":"written",…}}
+router closes the connection
+```
+
+- The client sends one `request` frame with `op`, and `channelId` and `content` where the op needs them. The router answers zero or more `event` frames, then one `result` or `error` frame, and closes the connection. A connection that ends before the `result` or `error` frame leaves the outcome unknown.
+- `body` is the JSON object the HTTP API returns for the same data, built by the same code.
+- An `error` frame carries a code from [Error codes](#error-codes) and a message for people: `{"type":"error","code":"channel_not_found","message":"channel reviewer is not connected"}`.
+- `content` is at most 64 KiB (`content_too_large`).
+- The router stops waiting on a request when the client closes its end, sends another frame, or `serve` shuts down, and then closes the connection without a final frame. A notification still settles as usual and stays readable through `getNotificationById`. A client keeps its end open until it has read the final frame: the router can't tell a half-close of the client's write side (as `nc -U` does when its input ends) from a close, so after one only the answers that need no wait (`channels`, and errors) still arrive.
+
+| Op | Fields | Frames | Errors |
+|---|---|---|---|
+| `channels` | — | `result`: the channel list, as `getAllChannels` | — |
+| `wait_channel` | `channelId` | `result`: the channel's list entry, once it is registered. It waits as long as the client does | `invalid_request` for a missing or invalid ID |
+| `status` | `channelId` | `result`: the channel's status, as `requestStatusByChannelId`, with the same wait for the session observation | `channel_not_found` |
+| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body. `result`: the `Notification` once it is `written` or `failed`, within the ack timeout | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+
+A frame that can't be decoded (including one over 1 MiB), a first frame that isn't a `request`, an unknown op, a missing `channelId`, or empty `content` is `invalid_request`. Each request is logged with its `op`, `channel_id`, `outcome` and `duration`; content never is.
 
 ## Examples
 
