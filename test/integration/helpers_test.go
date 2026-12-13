@@ -37,6 +37,9 @@ var (
 	binary string
 	// fakeClaudePath is the fake claude script, written once by TestMain.
 	fakeClaudePath string
+	// launchedClaudePath is the fake claude that session start launches,
+	// written once by TestMain.
+	launchedClaudePath string
 )
 
 func TestMain(m *testing.M) {
@@ -63,6 +66,11 @@ func runTests(m *testing.M) int {
 	fakeClaudePath = filepath.Join(dir, "fake-claude")
 	if err := os.WriteFile(fakeClaudePath, []byte(fakeClaudeScript), 0o700); err != nil {
 		fmt.Fprintln(os.Stderr, "write fake claude:", err)
+		return 1
+	}
+	launchedClaudePath = filepath.Join(dir, "launched-claude")
+	if err := os.WriteFile(launchedClaudePath, []byte(launchedClaudeScript), 0o700); err != nil {
+		fmt.Fprintln(os.Stderr, "write launched claude:", err)
 		return 1
 	}
 	return m.Run()

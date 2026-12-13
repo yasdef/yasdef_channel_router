@@ -31,7 +31,7 @@ func socketPath(t *testing.T) string {
 
 // script answers one request. dec still reads the client's end, so a script
 // can wait for the client to leave.
-type script func(t *testing.T, enc *link.Encoder, dec *link.Decoder)
+type script func(t *testing.T, req link.Request, enc *link.Encoder, dec *link.Decoder)
 
 // fakeRouter is a control socket that records each request and answers it
 // with a script.
@@ -71,7 +71,7 @@ func startFakeRouter(t *testing.T, answer script) *fakeRouter {
 				f.mu.Lock()
 				f.requests = append(f.requests, req)
 				f.mu.Unlock()
-				answer(t, link.NewEncoder(conn), dec)
+				answer(t, req, link.NewEncoder(conn), dec)
 			})
 		}
 	})
@@ -113,7 +113,7 @@ func record(state, reason string) json.RawMessage {
 }
 
 func send(frames ...link.Frame) script {
-	return func(t *testing.T, enc *link.Encoder, _ *link.Decoder) {
+	return func(t *testing.T, _ link.Request, enc *link.Encoder, _ *link.Decoder) {
 		t.Helper()
 		for _, f := range frames {
 			assert.NoError(t, enc.Encode(f))
@@ -124,9 +124,9 @@ func send(frames ...link.Frame) script {
 // sendThenHang sends frames, then holds the connection until the client
 // leaves.
 func sendThenHang(frames ...link.Frame) script {
-	return func(t *testing.T, enc *link.Encoder, dec *link.Decoder) {
+	return func(t *testing.T, req link.Request, enc *link.Encoder, dec *link.Decoder) {
 		t.Helper()
-		send(frames...)(t, enc, dec)
+		send(frames...)(t, req, enc, dec)
 		_, _ = dec.Decode() //nolint:errcheck // only waits for the client to close
 	}
 }

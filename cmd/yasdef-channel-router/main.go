@@ -1,6 +1,6 @@
 // Command yasdef-channel-router is the router (serve), the per-session
-// Claude Code channel shim (channel) and the client commands (notify) in one
-// binary (spec D-1, D-15).
+// Claude Code channel shim (channel) and the client commands (notify,
+// session start) in one binary (spec D-1, D-15).
 package main
 
 import (
@@ -33,7 +33,7 @@ const (
 	exitUsage = 2
 )
 
-const usage = "yasdef-channel-router serve | channel | notify | version"
+const usage = "yasdef-channel-router serve | channel | notify | session | version"
 
 var (
 	errInvalidLogLevel  = errors.New("must be debug, info, warn or error")
@@ -60,6 +60,8 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string) in
 		return runChannel(stderr, getenv)
 	case "notify":
 		return runNotify(args[1:], stdout, stderr, getenv)
+	case "session":
+		return runSession(args[1:], stdout, stderr, getenv)
 	case "version":
 		if _, err := fmt.Fprintf(stdout, "yasdef-channel-router %s (commit %s, %s)\n", version, commit, runtime.Version()); err != nil {
 			return exitError

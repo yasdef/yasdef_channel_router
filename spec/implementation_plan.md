@@ -633,7 +633,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     architecture.md; `notify`, output, exit codes and troubleshooting in
     operations.md; AGENTS.md's layout and invariants 1 and 8; the `cmd/`
     comment in `.golangci.yml`; quality.md.
-- [ ] **`session start`.** (AC-1 to AC-7)
+- [x] **`session start`.** (AC-1 to AC-7)
   - Code: new `terminal.go` (the Terminal command, single-quoting, running
     `/usr/bin/osascript`) and `start.go` in `internal/client`; new
     `cmd/yasdef-channel-router/session.go` with the `start` flags; `run`

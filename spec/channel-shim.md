@@ -29,6 +29,13 @@ claude --model Sonnet --name implementer_<uuid> \
   -- "<first prompt>"
 ```
 
+`--mcp-config` also takes the same JSON inline, which needs no file; `session start` launches this way (C-1 in the [P-3a design](feature_design/p-3a-session-lifecycle.md), Claude Code 2.1.333):
+
+```sh
+claude --mcp-config '{"mcpServers":{"yasdef_channel":{"command":"/abs/path/to/yasdef-channel-router","args":["channel"],"env":{"YASDEF_CHANNEL_ID":"implementer_<uuid>"}}}}' \
+  --dangerously-load-development-channels server:yasdef_channel
+```
+
 - **Server name.** `yasdef_channel` is the MCP server key. Claude Code uses it in `server:<name>` and as `source` in the `<channel>` tag. It's fixed; the channel ID differs per session.
 - **Channel ID.** Must match `^[A-Za-z0-9_-]{1,128}$`. Recommended: the same value as `--name`.
 - **Interactive sessions only.** In headless `-p` mode, with or without `--input-format stream-json`, Claude Code doesn't register a server loaded with `--dangerously-load-development-channels` as a channel and drops its events silently (M0, E-7).

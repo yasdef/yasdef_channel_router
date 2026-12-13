@@ -8,6 +8,7 @@ bin/yasdef-channel-router serve             # foreground; logs as JSON to stderr
 bin/yasdef-channel-router serve --log-format text --log-level debug
 bin/yasdef-channel-router version           # prints version, commit, Go version
 bin/yasdef-channel-router notify <channel-id> "<content>"   # one notification, needs a running serve
+bin/yasdef-channel-router session start --model opus --channel-id reviewer   # a visible session with a channel, macOS
 ```
 
 The router runs in the foreground. Keep it in its own terminal for the length of an experiment. While it's stopped, running shims exit after their single retry (D-7), so start the router before the Claude sessions and keep it running.
@@ -56,6 +57,37 @@ Sends `<content>` to the channel once, through the router's control socket, and 
 - **Content stays private:** it's an argument only, and it never appears in a log or in the command's own messages. Only the flag parser's message about a malformed command line may repeat the arguments.
 - **Nothing is resent.** After `not confirmed; not resent`, check the printed `Notification` with `getNotificationById` before deciding to send again.
 
+### `session start` (a client command, macOS)
+
+```
+yasdef-channel-router session start [flags] [-- <extra claude args>…]
+```
+
+Opens a macOS Terminal window running `claude` with this binary as its channel shim, waits for the channel to register, and prints the channel's status. Steps, each ending the command on failure:
+
+1. Check the flags (exit 2, nothing launched).
+2. Ask the router for its channels through the control socket: it must be reachable and the channel ID free.
+3. Open the window with `osascript`. Its login shell runs `cd -- '<cwd>' && exec [/usr/bin/env K=V…] '<claude>' --mcp-config '<json>' --dangerously-load-development-channels server:yasdef_channel [--model …] [--name …] [<extra claude args>…]`, every value single-quoted. The MCP config is inline JSON (channel-shim.md §1.1): no file is written.
+4. Wait for the channel to register. The operator confirms the development-channels warning in the window first.
+5. Read the channel's status once and print it. `session` may still be `null`: `start` promises a registered channel.
+
+| Flag | Default | Notes |
+|---|---|---|
+| `--socket` | `~/.yasdef/channel_router/router.sock` | As for `notify`. When given, it also goes to the shim as `YASDEF_ROUTER_SOCKET`, as an absolute path. Empty exits 2. |
+| `--timeout` | `2m` | Limit for the whole command, the operator's confirmation included. |
+| `--cwd` | the current directory | The session's workspace. Must be an existing directory. |
+| `--channel-id` | `session_<16 hex>`, random | `^[A-Za-z0-9_-]{1,128}$`. The printed status carries it. |
+| `--model` | Claude Code's default | Passed to `claude --model`. |
+| `--name` | none | Passed to `claude --name`. |
+| `--env K=V` | none | Repeatable. Set for that session only. Without `=` or with an empty key exits 2. |
+| `--claude-bin` | `claude` | A path, or a name on the caller's `PATH`, resolved to an absolute path. Not found exits 2. |
+
+- **Extra claude args** go after `--` and reach `claude` unchanged, last. Without `--`, an argument exits 2. Flags such as `-p` or `--bg` keep the channel from registering, which ends in the timeout.
+- **No prompt.** The first prompt goes through `notify` once `start` exits 0.
+- **Output:** the channel's `/status` object on stdout once the channel has registered; nothing before that. Reasons on stderr as for `notify`.
+- **The window stays open** whatever the outcome; the operator closes it with `/exit`.
+- **macOS Automation permission.** `osascript` drives Terminal through Apple events, so the first run asks to let the calling app (Terminal, iTerm, an IDE) control Terminal. A refusal makes `osascript` fail with `Not authorized to send Apple events to Terminal. (-1743)`; allow it under System Settings → Privacy & Security → Automation. On Linux `osascript` is missing, and `start` exits 1.
+
 ## Files
 
 There are two sockets, both mode 0600 in the 0700 directory:
@@ -89,11 +121,11 @@ Each is created at startup, after any stale socket is removed, and deleted on cl
 
 ## Exit codes
 
-| Code | `serve` | `channel` | `notify` |
-|---|---|---|---|
-| 0 | Clean shutdown | stdin closed or signal | The notification is `written` |
-| 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) | It's `failed`, the channel isn't connected, the router isn't reachable, or the outcome wasn't observed (`not confirmed; not resent`) |
-| 2 | Invalid flags | Missing or invalid channel ID, invalid log level | Invalid flags or arguments; nothing is sent |
+| Code | `serve` | `channel` | `notify` | `session start` |
+|---|---|---|---|---|
+| 0 | Clean shutdown | stdin closed or signal | The notification is `written` | The channel registered; its status is printed |
+| 1 | Port or socket unavailable (for example, another router is running) | Router unreachable after the retry (D-7) | It's `failed`, the channel isn't connected, the router isn't reachable, or the outcome wasn't observed (`not confirmed; not resent`) | The router isn't reachable, the channel ID is connected, `osascript` failed, or the channel didn't register before the timeout |
+| 2 | Invalid flags | Missing or invalid channel ID, invalid log level | Invalid flags or arguments; nothing is sent | Invalid flags or arguments; nothing is launched |
 
 A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next write, which a shell shows as 141 (channel-shim.md §1.5).
 
@@ -120,8 +152,12 @@ A shim whose stdout Claude Code has already closed ends with SIGPIPE on its next
 | Status shows `claude_cli_failed` | `claude agents --json` couldn't be started, or exited non-zero | Run it by hand in the router's environment; the router's `session lookup failed` line has `exit_status` |
 | Status shows `claude_cli_timeout`, or `/status` takes about 6 s | `claude agents --json` ran past 5 s | Run it by hand and time it. `GET /v1/channels` checks the connection without waiting for it |
 | Status shows `unparseable_output` for every channel | The output isn't the JSON list the router expects, for example after a Claude Code change | Run it by hand; compare with the Claude Code version under NFR-3 in README.md |
-| `notify`: `router not reachable at …/control.sock` | `serve` isn't running, or it runs with another `--socket` | Start `serve`, or pass its `--socket` to the command |
+| `notify` or `session start`: `router not reachable at …/control.sock` | `serve` isn't running, or it runs with another `--socket` | Start `serve`, or pass its `--socket` to the command |
 | `notify`: `channel_not_found` | The channel isn't connected | `GET /v1/channels`; the router log (`channel registered`, `channel removed`) |
 | `notify`: `not confirmed; not resent` | The router stopped, or `--timeout` passed, before the outcome arrived | Read the printed `notificationId` with `getNotificationById`, if the router is up |
 | `notify`: `invalid notify arguments` | Flags after the arguments, an unknown flag, an invalid channel ID, or a `--timeout` without a unit (`5` instead of `5s`) | `notify -h`; the usage line in the message |
+| `session start`: `channel <id> is already connected` | A session with that channel ID is running | `GET /v1/channels`; pick another `--channel-id`, or `/exit` the other session |
+| `session start`: `terminal window not opened` | macOS refused the Automation permission (`-1743`), or `osascript` is missing (not macOS) | System Settings → Privacy & Security → Automation |
+| `session start`: `channel <id> not registered` | The development-channels warning isn't confirmed yet, the shim can't reach the router (another `--socket`), or extra claude args such as `-p` stopped the channel. The window stays open | The window; `/mcp` in the session; the router log (`channel registered`, `channel rejected`) |
+| `session start`: `invalid session start arguments` | An unknown flag, an argument without `--`, an invalid channel ID, a missing `--cwd`, an `--env` without `=`, or a `--claude-bin` not found | `session start -h` |
 | Notification `failed: timeout` | The shim is alive but not answering | `claude --debug …`, then `~/.claude/debug/<session-id>.txt` |

@@ -27,7 +27,7 @@
 | Control listener | router | Accepts client commands on `control.sock`: one request per connection, answered through the same code as the HTTP API |
 | Link listener | router | Accepts shim connections on the Unix socket; one reader goroutine per connection |
 | Session resolver | router | One shared observation of `claude agents --json` for every reader |
-| Client commands | client (`notify`) | One action per run through the control socket; print the last API object observed, map the outcome to an exit code |
+| Client commands | client (`notify`, `session start`) | One action per run through the control socket; print the last API object observed, map the outcome to an exit code. `session start` also opens the Terminal window that launches the session |
 | MCP server | shim | MCP over stdio (official Go SDK), the channel capability, `instructions`, writing channel notifications |
 | Link client | shim | Connects after the MCP handshake, sends `hello`, turns `notify` frames into notifications, sends `ack`, applies the retry rule (D-7) |
 
@@ -88,6 +88,18 @@ router: log op, channel_id, outcome, duration, then close
 ```
 
 One goroutine per connection runs the request. A second goroutine reads the connection again: the client closing its end, or sending anything more, cancels the request, which then ends without a final frame. The waits use signals, not polling: the registry closes and replaces a channel on every registration, and a record closes its `settled` channel when it leaves `sent`. A notification whose client left still settles as usual.
+
+### Start and resume (P-3a)
+
+```
+session start ──channels──▶ router            unreachable → exit 1; ID listed → exit 1; nothing launched
+session start ──osascript──▶ Terminal window: cd <cwd> && exec claude --mcp-config '<inline JSON>' --dangerously-load-development-channels …
+                             operator confirms the warning → Claude Code spawns the shim → the registration flow above
+session start ──wait_channel──▶ router        returns on the registry's registration signal, or the command's timeout → exit 1
+session start ──status──▶ router              printed, exit 0
+```
+
+The client command owns the launch; the router only sees a shim register, as for a session a person launched. The window and the session belong to the operator once `osascript` returns, whatever the command's outcome. The command writes no files: the MCP config is passed inline.
 
 ### Session lookup: one call, many readers (P-2)
 
@@ -223,9 +235,10 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 | `channel` | `shim.Run`, then `shim.ExitCode` | Environment (`channelConfig`) |
 | `serve` | `router.Listen` (twice: `router.sock` and `link.ControlSocketPath`), `ServeLinks`, `ServeControl`, `ServeAPI`, `session.Resolver.Run` | Flags |
 | `notify` | `client.New`, `Client.Notify`, then `reportClient` | Flags and two arguments (`parseNotifyFlags`) |
+| `session start` | `client.New`, `Client.Start`, then `reportClient` | Flags and extra claude args after `--` (`parseStartFlags`), which also resolve `--cwd`, `--claude-bin` and this binary to absolute paths and draw the random channel ID |
 | `version` | — | — |
 
-`reportClient` (main.go) is the one place a client command ends: it prints the API object the client returned, even on failure, and maps any error the action reports to exit 1. Usage errors are exit 2 before anything is sent; flags are parsed as for `serve`, and `-h` prints the usage. The command's own messages never quote an argument.
+`reportClient` (main.go) is the one place a client command ends: it prints the API object the client returned, even on failure, and maps any error the action reports to exit 1. Usage errors are exit 2 before anything is sent; flags are parsed as for `serve`, and `-h` prints the usage. Notification content never appears in the command's own messages; the flag parser's messages may repeat the command line.
 
 `defaultSocketPath` lives here because both modes use it, and the two packages never import each other. Their only shared code is `internal/link`: the frame types, the NDJSON codec, `ValidChannelID`, and `ControlSocketPath`, the one rule for where `control.sock` lives.
 
@@ -248,6 +261,8 @@ It knows nothing about channels, records or the shim: it sends one request and r
 |---|---|---|
 | `Client`, `Config` | client.go | `New` validates the link socket path and the command's timeout; requests go to `link.ControlSocketPath`. Its errors are sentinels and the type `routerError` (an `error` frame); `cmd` maps any error to exit 1. Only `ErrRouterUnreachable` is exported, for `cmd`'s hint to start `serve`. |
 | `call` | control.go | Dials the control socket (a failure is `ErrRouterUnreachable`), sends one `request`, hands each `event` body to the caller, and returns the `result` body or a `routerError`. The timeout or a signal closes the connection, so the router stops the request too. |
+| `Start`, `StartOptions` | start.go | `channels` (refuses an ID already listed), `Config.Open` with the Terminal command, `wait_channel`, then `status`, whose body it returns. Reaching the timeout while waiting for the channel is `errNotRegistered`, naming the likely causes. |
+| `terminalCommand`, `openTerminal` | terminal.go | The shell command a Terminal window runs: every value single-quoted for the login shell, the MCP config as inline JSON. `openTerminal`, the default `Config.Open`, runs `/usr/bin/osascript`; tests inject their own. |
 | `Notify` | notify.go | One `notify` request. A `written` result is success and `failed` is `errDeliveryFailed`. A connection that ends before the result, or the timeout, is `errNotConfirmed` with the event's record, unless that record already shows the outcome. Nothing is resent. |
 
 ### Session list (`internal/session`), in the router's process
@@ -316,7 +331,7 @@ How the shim ends:
 ## Package layout (planned)
 
 ```
-cmd/yasdef-channel-router/  main: subcommands serve | channel | notify | version, flags, signals, exit codes, version variables
+cmd/yasdef-channel-router/  main: subcommands serve | channel | notify | session | version, flags, signals, exit codes, version variables
 internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
 internal/link/              frame types (link and control socket) and the NDJSON codec, shared by router, shim and client

@@ -81,7 +81,7 @@ Breaking one of these is a defect even if the tests pass.
 ## Layout (planned, see spec/architecture.md)
 
 ```
-cmd/yasdef-channel-router/  subcommands serve | channel | notify | version; flags, signals, exit codes, version variables
+cmd/yasdef-channel-router/  subcommands serve | channel | notify | session | version; flags, signals, exit codes, version variables
 internal/router/            HTTP API and guards, control listener, channel registry, notification records, link listener
 internal/shim/              MCP server (go-sdk), notification emitter, link client, retry rule
 internal/client/            client commands: one request on the control socket each

@@ -5,6 +5,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -25,6 +26,9 @@ var (
 	errInvalidTimeout  = errors.New("timeout must be positive")
 	errTimedOut        = errors.New("timed out")
 	errConnectionEnded = errors.New("connection ended before the final frame")
+	errChannelInUse    = errors.New("is already connected")
+	errTerminal        = errors.New("terminal window not opened; visible sessions need macOS Terminal")
+	errNotRegistered   = errors.New("not registered")
 )
 
 // routerError is an error frame: the router refused the request.
@@ -44,12 +48,15 @@ type Config struct {
 	Socket string
 	// Timeout limits each command as a whole.
 	Timeout time.Duration
+	// Open runs command in a new Terminal window. Nil means osascript.
+	Open func(ctx context.Context, command string) error
 }
 
 // Client runs the client commands against one router.
 type Client struct {
 	control string
 	timeout time.Duration
+	open    func(ctx context.Context, command string) error
 }
 
 // New returns a Client.
@@ -60,5 +67,9 @@ func New(cfg Config) (*Client, error) {
 	if cfg.Timeout <= 0 {
 		return nil, fmt.Errorf("%w: %s", errInvalidTimeout, cfg.Timeout)
 	}
-	return &Client{control: link.ControlSocketPath(cfg.Socket), timeout: cfg.Timeout}, nil
+	open := cfg.Open
+	if open == nil {
+		open = openTerminal
+	}
+	return &Client{control: link.ControlSocketPath(cfg.Socket), timeout: cfg.Timeout, open: open}, nil
 }
