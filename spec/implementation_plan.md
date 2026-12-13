@@ -667,7 +667,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
   - Spec, in the same change: `session resume` and its messages in
     operations.md, with the `CLAUDE_CONFIG_DIR` caveat for the caller's
     `claude agents --json`; P-3a's link to the design in proposals.md.
-- [ ] **`make ci` green**, before the manual checks.
+- [x] **`make ci` green**, before the manual checks.
 - [ ] **Manual checks with real Claude Code**: AC-25, AC-26 and C-4,
   run as an experiment in `review42_experiments`, as M7's were. Record the
   results in the design and in README.md as "Results (M8)", with the Claude
