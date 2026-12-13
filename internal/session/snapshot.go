@@ -33,6 +33,8 @@ type Entry struct {
 	WaitingFor *string `json:"waitingFor"`
 	// StartedAt is in epoch milliseconds.
 	StartedAt *int64 `json:"startedAt"`
+	// Cwd is not part of the API: only session resume names it.
+	Cwd *string `json:"cwd"`
 }
 
 // Snapshot is the result of one listing call. Readers share it and must not

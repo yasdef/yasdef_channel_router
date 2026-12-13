@@ -173,7 +173,7 @@ func TestStatusJSON(t *testing.T) {
 			name: "typical",
 			entry: session.Entry{
 				PID: new(testPPID), SessionID: new("e4c1"), Name: new("reviewer"), Kind: new("interactive"),
-				Status: new("idle"), StartedAt: new(int64(1795339658876)),
+				Status: new("idle"), StartedAt: new(int64(1795339658876)), Cwd: new("/w"),
 			},
 			want: `{"pid":4200,"sessionId":"e4c1","name":"reviewer","kind":"interactive","status":"idle",
 				"state":null,"waitingFor":null,"startedAt":"2026-11-22T09:27:38.876Z"}`,

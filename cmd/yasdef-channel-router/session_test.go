@@ -93,6 +93,62 @@ func TestParseStartFlags(t *testing.T) {
 	}
 }
 
+func TestParseResumeFlags(t *testing.T) {
+	t.Parallel()
+
+	const id = "e4c130d6-0b1a-4c55-9d0e-2f6a8b7c9d10"
+	self, err := os.Executable()
+	require.NoError(t, err)
+	dir := t.TempDir()
+
+	cfg, err := parseResumeFlags([]string{
+		id, "--socket", "/s/r.sock", "--timeout", "1s", "--cwd", dir, "--channel-id", "implementer",
+		"--model", "opus", "--env", "A=1", "--claude-bin", "/bin/sh", "--", "--permission-mode", "auto",
+	}, io.Discard, envOf(nil))
+	require.NoError(t, err)
+	assert.Equal(t, id, cfg.sessionID)
+	assert.Equal(t, client.Config{Socket: "/s/r.sock", Timeout: time.Second}, cfg.client)
+	assert.Equal(t, client.StartOptions{
+		ChannelID:    "implementer",
+		Cwd:          dir,
+		ClaudeBin:    "/bin/sh",
+		Self:         self,
+		RouterSocket: "/s/r.sock",
+		Model:        "opus",
+		Env:          []string{"A=1"},
+		ExtraArgs:    []string{"--permission-mode", "auto"},
+	}, cfg.opts)
+
+	// AC-12, and start's flag checks.
+	invalid := []struct {
+		name    string
+		args    []string
+		wantErr error
+		// The flag parser's errors don't wrap.
+		wantText string
+	}{
+		{name: "a name", args: []string{"implementer"}, wantErr: errNotUUID},
+		{name: "uppercase uuid", args: []string{"E4C130D6-0B1A-4C55-9D0E-2F6A8B7C9D10"}, wantErr: errNotUUID},
+		{name: "missing session id", args: []string{"--model", "opus"}, wantErr: errNoSessionID},
+		{name: "flags first", args: []string{"--channel-id", "implementer", id}, wantErr: errNoSessionID, wantText: "before the flags"},
+		{name: "name flag", args: []string{id, "--name", "x"}, wantText: "flag provided but not defined: -name"},
+		{name: "invalid channel id", args: []string{id, "--channel-id", "a b"}, wantErr: errInvalidChannelID},
+	}
+	for _, tt := range invalid {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			args := append(tt.args, "--claude-bin", "/bin/sh")
+			_, err := parseResumeFlags(args, io.Discard, envOf(map[string]string{"HOME": "/home/test"}))
+			if tt.wantText != "" {
+				require.ErrorContains(t, err, tt.wantText)
+			}
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			}
+		})
+	}
+}
+
 func TestRunSession(t *testing.T) {
 	t.Parallel()
 
@@ -108,6 +164,13 @@ func TestRunSession(t *testing.T) {
 		{name: "help", args: []string{"session", "start", "-h"}, wantCode: exitOK, wantStderr: "usage: " + startUsage},
 		{name: "invalid flags", args: []string{"session", "start", "--env", "A"}, wantCode: exitUsage, wantStderr: "invalid session start arguments"},
 		{name: "router not running", args: []string{"session", "start", "--socket", missing, "--claude-bin", "/bin/sh"}, wantCode: exitError, wantStderr: "router not reachable"},
+		{name: "resume help", args: []string{"session", "resume", "-h"}, wantCode: exitOK, wantStderr: "usage: " + resumeUsage},
+		{name: "resume a name", args: []string{"session", "resume", "implementer"}, wantCode: exitUsage, wantStderr: "invalid session resume arguments"},
+		{
+			name:     "resume with router not running",
+			args:     []string{"session", "resume", "e4c130d6-0b1a-4c55-9d0e-2f6a8b7c9d10", "--socket", missing, "--claude-bin", "/bin/sh"},
+			wantCode: exitError, wantStderr: "router not reachable",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

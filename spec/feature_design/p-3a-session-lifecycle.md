@@ -159,7 +159,7 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
    ```
 
    `/usr/bin/env K=V…` appears only with `--env`. `<abs self>` is this binary's own path. With `--socket`, the MCP config's `env` also has `"YASDEF_ROUTER_SOCKET":"<socket>"`. Every value is single-quoted for the login shell. If `osascript` fails or is missing (Linux), exit 1 with its message: visible sessions need macOS.
-5. Send `wait_channel` for the ID. At the timeout, exit 1 with the likely causes: the warning isn't confirmed yet, the shim couldn't reach the router, or extra args stopped the channel. The window stays open.
+5. Send `wait_channel` for the ID. At the timeout, exit 1 with a short message that points to the troubleshooting row in [operations.md](../operations.md#troubleshooting), which lists the likely causes: the warning isn't confirmed yet, the shim couldn't reach the router, or extra args stopped the channel. The window stays open.
 6. Send `status` once, print it, exit 0. `session` may be `null` here (for example with `claude_cli_not_found`); the channel is registered, which is what `start` promises.
 
 | Scenario | Given | When | Then |
@@ -169,7 +169,7 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
 | AC-3 ID in use | The channel ID is connected | `session start --channel-id x` | Exit 1, `already connected`. Nothing launched |
 | AC-4 Invalid flags | An invalid channel ID, a missing `--cwd`, `--env` without `=`, or an empty `--socket` | `session start` | Exit 2. Nothing launched and nothing sent |
 | AC-5 Terminal fails | `osascript` exits non-zero (no Automation permission) or is missing | `session start` | Exit 1 with its message |
-| AC-6 Never registers | The channel doesn't register before the timeout | `session start --timeout 1s` | Exit 1 with the likely causes. The window stays open |
+| AC-6 Never registers | The channel doesn't register before the timeout | `session start --timeout 1s` | Exit 1, pointing to operations.md's troubleshooting. The window stays open |
 | AC-7 Quoting | `--cwd`, `--env` values and extra args contain spaces, `'`, `"` and `$` | Run the generated command with a fake `claude` | The fake sees each value unchanged |
 
 ### Requirement — `session resume` continues a conversation with a channel
@@ -182,7 +182,7 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
    - **Open,** with a channel or without: a second process would open the same session ID, and both would append to one transcript, so their turns interleave (C-3). `resume`'s verify step can't see this, because both report the same session ID. Exit 1 without launching, and name it: kind, pid, name, cwd, and how to close it (`/exit` in its window, or `claude stop <id>` for a background entry). The command leaves it open.
    - **A failed call** means it can't tell. Exit 1 with the reason (`claude_cli_not_found`, `claude_cli_failed`, `claude_cli_timeout`, `unparseable_output`). A second process on one conversation is worse than a reported failure.
 3. Open the window as in `start` step 4, with `--resume <session-id>` added.
-4. Wait for the channel as in `start` step 5. The timeout message also names an unknown session ID as a likely cause.
+4. Wait for the channel as in `start` step 5. operations.md's troubleshooting row also lists an unknown session ID as a likely cause.
 5. **Verify.** Send `status` every 250 ms until `session` isn't `null`, or the timeout. Print the last status.
    - `session.sessionId` equals `<session-id>`: exit 0.
    - Another ID: Claude Code started a copy. Exit 1, `continued in session <other>, not <session-id>`. The window stays open.

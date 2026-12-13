@@ -41,8 +41,9 @@ type mcpServer struct {
 }
 
 // terminalCommand is the shell command that launches the session (P-3a,
-// start step 4). Every value is quoted, as the login shell reads it.
-func terminalCommand(o StartOptions) string {
+// start step 4), resuming the conversation resume when it is set. Every
+// value is quoted, as the login shell reads it.
+func terminalCommand(o StartOptions, resume string) string {
 	env := map[string]string{"YASDEF_CHANNEL_ID": o.ChannelID}
 	if o.RouterSocket != "" {
 		env["YASDEF_ROUTER_SOCKET"] = o.RouterSocket
@@ -62,6 +63,9 @@ func terminalCommand(o StartOptions) string {
 	words = append(words, quote(o.ClaudeBin),
 		"--mcp-config", quote(string(cfg)),
 		"--dangerously-load-development-channels", "server:"+serverName)
+	if resume != "" {
+		words = append(words, "--resume", quote(resume))
+	}
 	if o.Model != "" {
 		words = append(words, "--model", quote(o.Model))
 	}

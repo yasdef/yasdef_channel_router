@@ -651,7 +651,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     permission and troubleshooting in operations.md; the "Start and resume"
     flow in architecture.md; the inline `--mcp-config` form in
     channel-shim.md §1.1; the "visible session" glossary entry in README.md.
-- [ ] **`session resume`.** (AC-8 to AC-15)
+- [x] **`session resume`.** (AC-8 to AC-15)
   - Code: `Resume` in `internal/client/start.go`; `cwd` in
     `session.Entry` (`internal/session/snapshot.go`); the `resume` flags in
     `session.go`.

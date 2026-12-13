@@ -36,7 +36,7 @@ func TestTerminalCommandEnvAndSocket(t *testing.T) {
 		Self:         "/bin/ycr",
 		RouterSocket: "/s/r.sock",
 		Env:          []string{"A=1", "B=it's"},
-	})
+	}, "")
 	assert.Equal(t, `cd -- '/w' && exec /usr/bin/env 'A=1' 'B=it'\''s' '/bin/claude'`+
 		` --mcp-config '{"mcpServers":{"yasdef_channel":{"command":"/bin/ycr","args":["channel"],"env":{"YASDEF_CHANNEL_ID":"ch","YASDEF_ROUTER_SOCKET":"/s/r.sock"}}}}'`+
 		` --dangerously-load-development-channels server:yasdef_channel`, got)

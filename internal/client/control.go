@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 
@@ -20,6 +21,11 @@ func (c *Client) call(ctx context.Context, req link.Request, onEvent func(json.R
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", c.control)
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			// The dialer's copy of ctx's deadline can fire before ctx reports it.
+			<-ctx.Done()
+			err = context.Cause(ctx)
+		}
 		return nil, fmt.Errorf("%w at %s: %w", ErrRouterUnreachable, c.control, err)
 	}
 	defer func() { _ = conn.Close() }()

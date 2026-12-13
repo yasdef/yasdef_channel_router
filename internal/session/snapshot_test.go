@@ -23,6 +23,7 @@ func TestParse(t *testing.T) {
 			want: []Entry{{
 				PID: new(51200), SessionID: new("s1"), Name: new("reviewer"), Kind: new("interactive"),
 				Status: new("waiting"), WaitingFor: new("dialog open"), StartedAt: new(int64(1795339658876)),
+				Cwd: new("/w"),
 			}},
 		},
 		{name: "no status", out: `[{"pid":1}]`, want: []Entry{{PID: new(1)}}},
