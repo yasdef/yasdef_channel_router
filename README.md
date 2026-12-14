@@ -9,7 +9,7 @@ coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (
 
 **Status:** MVP code present (spec v0.2). The router (`serve`) and the shim (`channel`) are built and tested, and the manual smoke test passed against Claude Code 2.1.318 (spec/README.md, "Results (M5)").
 
-To try it by hand, follow [QUICK_DEMO.md](QUICK_DEMO.md): from starting the router to shutting everything down, in five steps.
+To try it by hand, follow [QUICK_DEMO.md](QUICK_DEMO.md): an implementer and a reviewer session driven by the router's commands, started fresh or with a resumed conversation.
 
 ## Specification
 

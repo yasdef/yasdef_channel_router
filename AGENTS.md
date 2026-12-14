@@ -90,6 +90,7 @@ internal/session/           Claude's session list: runs and parses `claude agent
 test/integration/           //go:build integration
 spec/                       design of record
 openapi.yaml                API contract
+router-package/skills/      skills the router delivers to the sessions it serves, the same for every CLI (fork-tasks); not skills for developing the router
 ```
 
 Keep `main` thin. Add a package only when one of these grows a clearly
