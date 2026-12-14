@@ -687,7 +687,7 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     design (decision 4, the notify requirement, AC-16, AC-27 to AC-29),
     operations.md, README.md (FR-10, FR-11, "Results (M8)"), architecture.md,
     quality.md.
-- [ ] **Manual checks with real Claude Code**: AC-25, AC-26 and C-4,
+- [x] **Manual checks with real Claude Code**: AC-25, AC-26 and C-4,
   run as an experiment in `review42_experiments`, as M7's were, and E6a
   rerun without a hint of its own: the implementer replies with SendMessage.
   Record the results in the design and in README.md as "Results (M8)",
@@ -697,6 +697,11 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
 table assigns them, C-1 to C-3 are recorded, the spec matches the
 behaviour, and `make ci` is green. The manual checks AC-25, AC-26 and C-4
 are the PoC acceptance of D-12.
+
+**Exit met on 2026-12-14.** Release `v0.2.0` carries M8. The manual checks
+passed in E6a runs 2, 3, 5 and 6 (`review42_experiments/TODO.md`) on Claude
+Code 2.1.346, recorded in the design's results and in README.md,
+"Results (M8)".
 
 Not part of M8: background launches (P-3b), anything P-3b lists, and
 terminals other than macOS Terminal.

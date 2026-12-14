@@ -2,7 +2,7 @@
 
 **Proposal** · [P-3a in the proposal register](../proposals.md#p-3a-session-lifecycle-commands)
 
-**Status:** agreed with the user, planned as [M8](../implementation_plan.md#m8--p-3a-session-lifecycle-commands).
+**Status:** agreed with the user, built in [M8](../implementation_plan.md#m8--p-3a-session-lifecycle-commands) and accepted with real Claude Code 2.1.346 on 2026-12-14 ([Acceptance](#unverified-with-a-manual-check)).
 
 **Decisions:**
 
@@ -287,6 +287,15 @@ Results, 2026-11-30:
 - **C-2: yes**, checked by the user on Claude Code 2.1.333: an interactive `claude --resume S1` keeps `S1`.
 - **C-3,** observed by the user on Claude Code 2.1.333: while `S1` was open in a window started in `~`, `claude --resume S1` from `~/repo/review42_experiments` opened a second process on the same session ID. It made no copy, and both processes appended to one transcript (16 entries from one cwd, 8 from the other), so turns would interleave. `--resume <uuid>` finds a conversation from any folder. Hence AC-9 refuses every open session.
 
+Results, 2026-12-14, experiment E6a in `review42_experiments` (Claude Code 2.1.346; router `d9b69d5` for runs 2 and 3, `e73dbea` with the tools hint for runs 5 and 6). Each run drove E2c's scenario with these commands: an implementer with 5 numbers, and a reviewer that adds them in 4 chained steps, one fork per step.
+
+- **C-4,** run 6: for an unknown session ID the window shows `No conversation found with session ID: <id>`. No transcript is created and the channel never registers, so `resume` ends at the timeout with "not registered" (AC-15). Whether the development-channels warning came first wasn't noted.
+- **AC-25 passed** (runs 3 and 6). `session resume` exited 0 with the original session ID after 4.9 s and 3.9 s, mostly the operator confirming the warning. The resumed implementer sent the reviewer exactly the numbers it had picked before the resume, and all four sums were correct. A reviewer started with `session start --model …` ran every turn on that model, while the account's default is Opus. The session's name survives `--resume`, and `--model` on `resume` switches the model of a conversation that ran on another one before.
+- **AC-26 passed** (runs 3 and 6). While the conversation was open without a channel, and again while it was open with one, `resume` exited 1 within 0.1 s, naming the kind, pid, name and cwd, and no channel registered. An unknown session ID ended at the timeout, as above.
+- **The tools hint** (AC-27 to AC-29 with real Claude Code, runs 5 and 6): with an implementer on Haiku and no hint in its own prompt, `notify` sent the hint only before each channel's first message. The session called ToolSearch, the tool and skill lists arrived in its next request, and it replied with SendMessage throughout. 9 of 9 and 18 of 18 checks passed.
+- **A first prompt through the channel** starts a turn as one given after `--` does (runs 2 and 3).
+- **Untested:** the default permission mode. Every session ran in `auto`, the operator's setting, so the reviewer's `claude --bg` and `claude stop` needed no approvals.
+
 ## Verification and spec updates
 
 | Scenarios | Test |
@@ -314,7 +323,6 @@ Spec updates, each in the change that adds the behaviour:
 
 - Builds on [P-2](p-2-session-state.md) (M7, done): `/status` with the session matched by the shim's parent PID, used by `resume`'s verify step.
 - No new Go dependency. The UUID check is a compiled regexp.
-- Open: C-4. It changes wording only.
 
 ## Implementation plan
 
