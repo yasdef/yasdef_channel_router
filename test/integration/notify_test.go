@@ -33,7 +33,8 @@ func runClient(t *testing.T, args ...string) (int, string, string) {
 	return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
 }
 
-// TestNotifyCommand is scenario 11 in quality.md (P-3a: AC-16, AC-20, AC-21).
+// TestNotifyCommand is scenario 11 in quality.md (P-3a: AC-16, AC-20, AC-21,
+// AC-27, AC-29).
 func TestNotifyCommand(t *testing.T) {
 	t.Parallel()
 
@@ -60,9 +61,17 @@ func TestNotifyCommand(t *testing.T) {
 	assert.Equal(t, id, n.ChannelID)
 	assert.Equal(t, "written", n.State)
 
+	hint := s.next(t)
+	assert.Equal(t, channelMethod, hint.Method)
+	assert.Contains(t, string(hint.Params), "select:SendMessage", "the tools hint comes first")
 	m := s.next(t)
 	assert.Equal(t, channelMethod, m.Method)
 	assert.Contains(t, string(m.Params), marker)
+
+	// Not the channel's first: no hint.
+	code, _, stderr = runClient(t, "notify", "--socket", socket, id, "Second. "+marker)
+	require.Equal(t, 0, code, "stderr:\n%s", stderr)
+	assert.Contains(t, string(s.next(t).Params), "Second. "+marker)
 
 	// Not connected: exit 1, nothing on stdout.
 	code, stdout, stderr = runClient(t, "notify", "--socket", socket, "nobody", "Hello "+marker)

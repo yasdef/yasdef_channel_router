@@ -279,6 +279,110 @@ func TestControlNotify(t *testing.T) {
 	}
 }
 
+// ifFirstRequest is a notify request that may only be a channel's first.
+func ifFirstRequest() link.Request {
+	return link.Request{Op: opNotify, ChannelID: "a", Content: "hint", IfFirst: true}
+}
+
+// TestControlNotifyIfFirst: ifFirst sends a channel's first notification, and
+// nothing after it.
+func TestControlNotifyIfFirst(t *testing.T) {
+	t.Parallel()
+
+	tr := startRouter(t, testAckTimeout, nil)
+	shim := connectShim(t, tr.socket, "a")
+	c := dialControl(t, tr.control)
+	c.send(t, ifFirstRequest())
+	notify, ok := shim.read(t).(link.Notify)
+	require.True(t, ok)
+	assert.Equal(t, "hint", notify.Content)
+	_, ok = c.read(t).(link.Event)
+	require.True(t, ok)
+	shim.send(t, link.Ack{ID: notify.ID})
+	assert.Equal(t, stateWritten, decode[notificationJSON](t, resultBody(t, c.rest(t))).State)
+
+	assert.JSONEq(t, "null", string(resultBody(t, tr.controlCall(t, ifFirstRequest()))))
+	// The next frame on the link is the next notification: nothing was sent.
+	tr.notify(t, "a", "next")
+	next, ok := shim.read(t).(link.Notify)
+	require.True(t, ok)
+	assert.Equal(t, "next", next.Content)
+}
+
+func TestControlNotifyIfFirstAfterHTTP(t *testing.T) {
+	t.Parallel()
+
+	tr := startRouter(t, testAckTimeout, nil)
+	shim := connectShim(t, tr.socket, "a")
+	tr.notify(t, "a", "over http")
+	_ = shim.read(t)
+	assert.JSONEq(t, "null", string(resultBody(t, tr.controlCall(t, ifFirstRequest()))))
+}
+
+func TestControlNotifyIfFirstConcurrent(t *testing.T) {
+	t.Parallel()
+
+	tr := startRouter(t, testAckTimeout, nil)
+	contents := ackAll(connectShim(t, tr.socket, "a"))
+
+	const callers = 8
+	bodies := make(chan []byte, callers)
+	for range callers {
+		c := dialControl(t, tr.control)
+		go func() {
+			_ = c.enc.Encode(ifFirstRequest()) //nolint:errcheck // a lost request shows as a missing body
+			bodies <- lastResult(c)
+		}()
+	}
+	sent := 0
+	for range callers {
+		if body := <-bodies; string(body) != "null" {
+			require.NotNil(t, body)
+			sent++
+		}
+	}
+	assert.Equal(t, 1, sent)
+	tr.notify(t, "a", "end")
+	assert.Equal(t, "hint", <-contents)
+	assert.Equal(t, "end", <-contents)
+}
+
+// ackAll acks every notification on s and passes on its content. Its
+// goroutine ends when the link closes.
+func ackAll(s *fakeShim) <-chan string {
+	contents := make(chan string, 16)
+	go func() {
+		for {
+			f, err := s.dec.Decode()
+			if err != nil {
+				return
+			}
+			n, ok := f.(link.Notify)
+			if !ok {
+				return
+			}
+			contents <- n.Content
+			_ = s.enc.Encode(link.Ack{ID: n.ID}) //nolint:errcheck // a failed ack fails the result
+		}
+	}()
+	return contents
+}
+
+// lastResult reads c until the router closes it and returns the result's
+// body, or nil without a result.
+func lastResult(c *controlClient) []byte {
+	var body []byte
+	for {
+		f, err := c.dec.Decode()
+		if err != nil {
+			return body
+		}
+		if res, ok := f.(link.Result); ok {
+			body = res.Body
+		}
+	}
+}
+
 // TestControlSameObjects compares the bodies with the HTTP API's for one
 // state (AC-24); channels and status are compared in their own tests.
 func TestControlSameObjects(t *testing.T) {

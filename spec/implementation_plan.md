@@ -668,12 +668,32 @@ the real `claude` or `osascript`. Each task is one piece end to end: code,
     operations.md, with the `CLAUDE_CONFIG_DIR` caveat for the caller's
     `claude agents --json`; P-3a's link to the design in proposals.md.
 - [x] **`make ci` green**, before the manual checks.
+- [x] **The tools hint in `notify`.** (AC-27 to AC-29)
+  - Why: Claude Code 2.1.346 adds a session's tool and skill lists to a
+    channel prompt only after its first tool call (README.md, "Results
+    (M8)"), so a session started with `session start` and `notify` doesn't
+    know SendMessage.
+  - Code: `IfFirst` in `link.Request`; `channel.claimFirst` and the
+    `ifFirst` branch of `controlNotify` in `internal/router`; `toolsHint` and
+    the hint step in `Client.Notify`.
+  - Before a channel's first notification, `notify` sends the hint with
+    `ifFirst` and sends the content only once the hint is `written`. A
+    failed or unconfirmed hint ends the command without sending the
+    content.
+  - Tests: codec and fuzz seed; the router's `ifFirst` (first, not first,
+    after an HTTP notification, concurrent requests); the client's hint
+    step; the integration test's hint before the first notification only.
+  - Spec, in the same change: control-api.md (`ifFirst`, `body: null`), the
+    design (decision 4, the notify requirement, AC-16, AC-27 to AC-29),
+    operations.md, README.md (FR-10, FR-11, "Results (M8)"), architecture.md,
+    quality.md.
 - [ ] **Manual checks with real Claude Code**: AC-25, AC-26 and C-4,
-  run as an experiment in `review42_experiments`, as M7's were. Record the
-  results in the design and in README.md as "Results (M8)", with the Claude
-  Code version under NFR-3.
+  run as an experiment in `review42_experiments`, as M7's were, and E6a
+  rerun without a hint of its own: the implementer replies with SendMessage.
+  Record the results in the design and in README.md as "Results (M8)",
+  with the Claude Code version under NFR-3.
 
-**Exit:** AC-1 to AC-24 pass in the unit and integration tests the design's
+**Exit:** AC-1 to AC-24 and AC-27 to AC-29 pass in the unit and integration tests the design's
 table assigns them, C-1 to C-3 are recorded, the spec matches the
 behaviour, and `make ci` is green. The manual checks AC-25, AC-26 and C-4
 are the PoC acceptance of D-12.

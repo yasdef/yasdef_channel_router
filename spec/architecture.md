@@ -256,8 +256,8 @@ One binary; the subcommand picks the mode (D-1). `main` only wires: it reads the
 |---|---|---|
 | `Router` | router.go | Holds the state both listeners share: the registry, the records, the ack timeout, and the `SessionSource` (the session resolver, a fake in tests). |
 | HTTP API | http.go, api.go, observation.go | http.go: the server, the guards (`Host` check, panic recovery, request log), and the one table from error code to HTTP status. api.go: the five JSON handlers, and the functions behind them that the control listener calls too. events.go: the event stream; `statusRecorder.Unwrap` lets it flush through the request log. observation.go: `observationOf`, from a snapshot and a parent PID to the `session` and `sessionResolution` fields (shared by both endpoints), and `nextObservation`, the wait for a snapshot. A request that ends without a response aborts with `http.ErrAbortHandler` and is logged with status 0. |
-| Control listener | control.go | `ServeControl` accepts; `serveControl` reads one request, starts the client-leave watcher, runs the op through `channelList`, `waitRegistered`, `channelStatus` or `sendNotification` (the functions behind the HTTP handlers in api.go), sends the frames, logs and closes. |
-| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. `waitRegistered` waits on the `registered` signal. |
+| Control listener | control.go | `ServeControl` accepts; `serveControl` reads one request, starts the client-leave watcher, runs the op through `channelList`, `waitRegistered`, `channelStatus` or `sendNotification` (the functions behind the HTTP handlers in api.go), sends the frames, logs and closes. A `notify` with `ifFirst` is sent only if `channel.claimFirst` succeeds, and otherwise answered with `body: null`. |
+| `registry` | registry.go | Channel ID → `channel`, connected channels only. A `channel` is one registration: its `linkConn`, the PIDs of the shim and of its parent (D-14), its counters, and `done`, which `remove` closes. `claimFirst` checks and claims, under the channel's mutex, that it has had no notification. `waitRegistered` waits on the `registered` signal. |
 | `records` | records.go | Notification states, one ack-timeout timer each, at most 1000. They outlive their channel. A record's `settled` closes when it leaves `sent`. |
 | Link listener | link.go | `Listen` creates the socket; `ServeLinks` accepts. Each connection gets one goroutine, `serveLink`: `register`, then `readAcks` until the link closes, then cleanup. `linkConn` serializes writes to one link. |
 
@@ -272,7 +272,7 @@ It knows nothing about channels, records or the shim: it sends one request and r
 | `Start`, `StartOptions` | start.go | `channels` (refuses an ID already listed), `Config.Open` with the Terminal command, `wait_channel`, then `status`, whose body it returns. Reaching the timeout while waiting for the channel is `errNotRegistered`, pointing to operations.md's troubleshooting for the likely causes. |
 | `Resume` | start.go | `Start`'s steps with the session ID: after `channels`, `Config.List` must succeed and list no entry with that `sessionId` and a `pid` (`errLookupFailed`, `errSessionOpen`); the Terminal command adds `--resume`; then `status` until it reports a session ID. Another ID is `errCopied`, none by the timeout `errUnverified`; both return the last status. |
 | `terminalCommand`, `openTerminal` | terminal.go | The shell command a Terminal window runs: every value single-quoted for the login shell, the MCP config as inline JSON. `openTerminal`, the default `Config.Open`, runs `/usr/bin/osascript`; tests inject their own. |
-| `Notify` | notify.go | One `notify` request. A `written` result is success and `failed` is `errDeliveryFailed`. A connection that ends before the result, or the timeout, is `errNotConfirmed` with the event's record, unless that record already shows the outcome. Nothing is resent. |
+| `Notify` | notify.go | First the tools hint (`toolsHint`) as a `notify` request with `ifFirst`: a hint that is sent must end `written`, or `Notify` fails without sending the content. Then one `notify` request with the content. A `written` result is success and `failed` is `errDeliveryFailed`. A connection that ends before the result, or the timeout, is `errNotConfirmed` with the event's record, unless that record already shows the outcome. Nothing is resent. |
 
 ### Session list (`internal/session`), in the router's process and in `session resume`
 
@@ -328,8 +328,8 @@ How the shim ends:
 ### A client `notify` through the code
 
 1. `runNotify` (cmd, notify.go) parses the flags and the two arguments, then calls `Client.Notify` under the `--timeout` limit.
-2. `call` (client, control.go) dials `control.sock` and sends `request{op:"notify"}`.
-3. `controlNotify` (router, control.go) checks the request and calls `sendNotification`, the code behind the HTTP POST: the record, then the inline link write. It sends the record as an `event`, waits for the record's `settled` signal, and sends it again as the `result`.
+2. `call` (client, control.go) dials `control.sock` and sends `request{op:"notify","ifFirst":true}` with the tools hint. On a channel's first notification it goes through steps 3 and 4; otherwise the router answers `body: null`. Then `call` dials again and sends `request{op:"notify"}` with the content.
+3. `controlNotify` (router, control.go) checks the request, claims the channel's first notification for `ifFirst`, and calls `sendNotification`, the code behind the HTTP POST: the record, then the inline link write. It sends the record as an `event`, waits for the record's `settled` signal, and sends it again as the `result`.
 4. `Notify` turns the result into success or `errDeliveryFailed`, and `reportClient` prints it and returns the exit code.
 
 ### Disconnect through the code

@@ -148,6 +148,9 @@ func (r *Router) controlNotify(ctx context.Context, req link.Request, enc *link.
 	if err != nil {
 		return err
 	}
+	if req.IfFirst && !ch.claimFirst() {
+		return sendResult(enc, nil) // body null: nothing sent
+	}
 	rec, err := r.sendNotification(ch, req.Content)
 	if err != nil {
 		return err

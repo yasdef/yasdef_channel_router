@@ -188,8 +188,8 @@ router → {"type":"result","body":{"notificationId":"5f3a…","channelId":"revi
 router closes the connection
 ```
 
-- The client sends one `request` frame with `op`, and `channelId` and `content` where the op needs them. The router answers zero or more `event` frames, then one `result` or `error` frame, and closes the connection. A connection that ends before the `result` or `error` frame leaves the outcome unknown.
-- `body` is the JSON object the HTTP API returns for the same data, built by the same code.
+- The client sends one `request` frame with `op`, and `channelId`, `content` and `ifFirst` where the op needs them. The router answers zero or more `event` frames, then one `result` or `error` frame, and closes the connection. A connection that ends before the `result` or `error` frame leaves the outcome unknown.
+- `body` is the JSON object the HTTP API returns for the same data, built by the same code. The one exception is `notify` with `ifFirst`, whose `result` may carry `body: null` (below).
 - An `error` frame carries a code from [Error codes](#error-codes) and a message for people: `{"type":"error","code":"channel_not_found","message":"channel reviewer is not connected"}`.
 - `content` is at most 64 KiB (`content_too_large`).
 - The router stops waiting on a request when the client closes its end, sends another frame, or `serve` shuts down, and then closes the connection without a final frame. A notification still settles as usual and stays readable through `getNotificationById`. A client keeps its end open until it has read the final frame: the router can't tell a half-close of the client's write side (as `nc -U` does when its input ends) from a close, so after one only the answers that need no wait (`channels`, and errors) still arrive.
@@ -199,7 +199,9 @@ router closes the connection
 | `channels` | — | `result`: the channel list, as `getAllChannels` | — |
 | `wait_channel` | `channelId` | `result`: the channel's list entry, once it is registered. It waits as long as the client does | `invalid_request` for a missing or invalid ID |
 | `status` | `channelId` | `result`: the channel's status, as `requestStatusByChannelId`, with the same wait for the session observation | `channel_not_found` |
-| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body. It may already be `written` or `failed` (a fast ack), and is then the outcome if the connection ends before the `result`. `result`: the `Notification` once it is `written` or `failed`, within the ack timeout | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+| `notify` | `channelId`, `content`, and optionally `ifFirst` | `event`: the `Notification` once the frame is written to the shim, as the 202 body. It may already be `written` or `failed` (a fast ack), and is then the outcome if the connection ends before the `result`. `result`: the `Notification` once it is `written` or `failed`, within the ack timeout. With `"ifFirst":true`, a channel that has already had a notification (through either door) answers `result` with `body: null` at once, and nothing is sent | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+
+`ifFirst` is claimed atomically per channel: of concurrent `ifFirst` requests to a channel without notifications, exactly one is sent and the others get `body: null`. A claimed request counts as the channel's first even if it then fails, so nothing is sent again. Other ops ignore `ifFirst`. The `notify` command uses it for its tools hint ([operations.md](operations.md#notify-a-client-command)).
 
 A frame that can't be decoded (including one over 1 MiB), a first frame that isn't a `request`, an unknown op, a missing `channelId`, or empty `content` is `invalid_request`. Each request is logged with its `op`, `channel_id`, `outcome` and `duration`; content never is.
 

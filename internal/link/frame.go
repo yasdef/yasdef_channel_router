@@ -72,6 +72,8 @@ type Request struct {
 	Op        string `json:"op"`
 	ChannelID string `json:"channelId,omitempty"`
 	Content   string `json:"content,omitempty"`
+	// IfFirst makes notify send only if the channel has had no notification.
+	IfFirst bool `json:"ifFirst,omitempty"`
 }
 
 // Event carries an intermediate API object of a control request.

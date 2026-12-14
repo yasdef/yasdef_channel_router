@@ -133,6 +133,26 @@ func sendThenHang(frames ...link.Frame) script {
 
 const content = "secret-content-4b1d"
 
+// hintRequest is the request Notify sends before content.
+var hintRequest = link.Request{Op: "notify", ChannelID: "ch", Content: toolsHint, IfFirst: true}
+
+// afterHint answers the hint request with hint, and content's with answer.
+func afterHint(hint, answer script) script {
+	return func(t *testing.T, req link.Request, enc *link.Encoder, dec *link.Decoder) {
+		t.Helper()
+		if req.IfFirst {
+			hint(t, req, enc, dec)
+			return
+		}
+		answer(t, req, enc, dec)
+	}
+}
+
+// notFirst answers the hint request as for a channel that had a notification.
+func notFirst(answer script) script {
+	return afterHint(send(link.Result{Body: json.RawMessage("null")}), answer)
+}
+
 func TestNotify(t *testing.T) {
 	t.Parallel()
 
@@ -195,7 +215,7 @@ func TestNotify(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			f := startFakeRouter(t, tt.answer)
+			f := startFakeRouter(t, notFirst(tt.answer))
 			timeout := tt.timeout
 			if timeout == 0 {
 				timeout = testTimeout
@@ -214,7 +234,60 @@ func TestNotify(t *testing.T) {
 			} else {
 				assert.JSONEq(t, string(tt.want), string(got))
 			}
-			assert.Equal(t, []link.Request{{Op: "notify", ChannelID: "ch", Content: content}}, f.recorded(), "one request")
+			assert.Equal(t, []link.Request{hintRequest, {Op: "notify", ChannelID: "ch", Content: content}}, f.recorded(),
+				"content is sent once")
+		})
+	}
+}
+
+func TestNotifyToolsHint(t *testing.T) {
+	t.Parallel()
+
+	written := send(link.Event{Body: record("sent", "")}, link.Result{Body: record("written", "")})
+	contentRequest := link.Request{Op: "notify", ChannelID: "ch", Content: content}
+	tests := []struct {
+		name         string
+		hint         script
+		want         json.RawMessage
+		wantErr      error
+		wantRequests []link.Request
+	}{
+		{
+			name:         "first notification",
+			hint:         written,
+			want:         record("written", ""),
+			wantRequests: []link.Request{hintRequest, contentRequest},
+		},
+		{
+			name:         "hint failed",
+			hint:         send(link.Event{Body: record("sent", "")}, link.Result{Body: record("failed", "timeout")}),
+			wantErr:      errDeliveryFailed,
+			wantRequests: []link.Request{hintRequest},
+		},
+		{
+			name:         "hint not confirmed",
+			hint:         send(link.Event{Body: record("sent", "")}),
+			wantErr:      errNotConfirmed,
+			wantRequests: []link.Request{hintRequest},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			f := startFakeRouter(t, afterHint(tt.hint, written))
+			got, err := newClient(t, f.socket, testTimeout).Notify(t.Context(), "ch", content)
+
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				assert.JSONEq(t, string(tt.want), string(got))
+			} else {
+				require.ErrorIs(t, err, tt.wantErr)
+				assert.Contains(t, err.Error(), "tools hint")
+				assert.Contains(t, err.Error(), "content not sent")
+				assert.Nil(t, got, "stdout carries content's Notification only")
+			}
+			assert.Equal(t, tt.wantRequests, f.recorded())
 		})
 	}
 }
@@ -229,7 +302,9 @@ func TestNotifyRefused(t *testing.T) {
 	require.ErrorAs(t, err, &refused)
 	assert.Equal(t, "channel_not_found", refused.code)
 	require.NotErrorIs(t, err, errNotConfirmed, "an error frame comes before anything is sent")
+	assert.NotContains(t, err.Error(), "tools hint")
 	assert.Nil(t, got)
+	assert.Equal(t, []link.Request{hintRequest}, f.recorded(), "refused before anything is sent")
 }
 
 func TestNotifyRouterUnreachable(t *testing.T) {
@@ -245,7 +320,7 @@ func TestNotifyRouterUnreachable(t *testing.T) {
 func TestNotifyCancelled(t *testing.T) {
 	t.Parallel()
 
-	f := startFakeRouter(t, sendThenHang(link.Event{Body: record("sent", "")}))
+	f := startFakeRouter(t, notFirst(sendThenHang(link.Event{Body: record("sent", "")})))
 	ctx, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(50*time.Millisecond, cancel)
 	got, err := newClient(t, f.socket, testTimeout).Notify(ctx, "ch", content)

@@ -9,7 +9,7 @@
 1. **Client commands launch sessions.** `session start` and `session resume` build the launch and open the Terminal window. The router daemon sees only a shim register ([Architecture](#architecture-who-does-what-and-why)).
 2. **Client commands reach the daemon through its control socket**, with the link codec's NDJSON frames. The HTTP API stays as it is, for other callers.
 3. **Visible launches only.** Background launches and `session stop` belong to [P-3b](../proposals.md#p-3b-the-coordinators-flow-building-blocks).
-4. **The first prompt goes through the channel.** `start` and `resume` take no prompt; the caller sends it with `notify`.
+4. **The first prompt goes through the channel.** `start` and `resume` take no prompt; the caller sends it with `notify`. Before a channel's first notification, `notify` sends a tools hint of its own, because a channel prompt carries no tool or skill lists until the session's first tool call ([README.md, Results (M8)](../README.md#results-m8)).
 5. **`notify` takes the content as an argument.**
 6. **An unknown resume ID is reported by the registration timeout**, after an immediate format check.
 7. **One `--socket` flag picks the router.** It names the router's link socket, as `serve --socket` does. Client commands use the control socket next to it, and a launched shim gets it as `YASDEF_ROUTER_SOCKET`.
@@ -122,7 +122,7 @@ router closes the connection
 ```
 
 - The client sends one `request` frame. The router answers zero or more `event` frames, then one `result` or `error` frame, and closes the connection. A connection that ends before the `result` or `error` frame leaves the outcome unknown.
-- `body` is the JSON object the HTTP API returns for the same data.
+- `body` is the JSON object the HTTP API returns for the same data, except for `notify` with `ifFirst` on a channel that has already had a notification: `body: null`, and nothing is sent.
 - Frames are at most 1 MiB (the link codec's limit), and `content` at most 64 KiB.
 - An `error` frame carries a code from [control-api.md](../control-api.md): `{"type":"error","code":"channel_not_found","message":"…"}`.
 - The router stops working on a request when the client closes the connection or `serve` shuts down. A notification still settles as usual.
@@ -133,7 +133,7 @@ router closes the connection
 | `channels` | — | `result`: the channel list, as `GET /v1/channels` | — |
 | `wait_channel` | `channelId` | `result`: the channel's list entry, once it is registered | `invalid_request` |
 | `status` | `channelId` | `result`: the channel's status, as `GET /v1/channels/{id}/status`, with the same wait for the session observation | `channel_not_found` |
-| `notify` | `channelId`, `content` | `event`: the `Notification` once the frame is written to the shim, as the 202 body (it may already be `written` or `failed`). `result`: the `Notification` in `written` or `failed` | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
+| `notify` | `channelId`, `content`, optionally `ifFirst` | `event`: the `Notification` once the frame is written to the shim, as the 202 body (it may already be `written` or `failed`). `result`: the `Notification` in `written` or `failed`. With `ifFirst`, only the channel's first notification is sent, claimed atomically; any other answers `result` with `body: null` | `channel_not_found`, `content_too_large`, `channel_lost`, `invalid_request` |
 
 A malformed frame, an unknown op, a missing field or empty content is `invalid_request`.
 
@@ -201,14 +201,17 @@ A malformed frame, an unknown op, a missing field or empty content is `invalid_r
 
 ### Requirement — `notify` sends once and reports the observed result
 
-`notify <channel-id> <content>` sends one `notify` request. The router answers with the record as of the write once the frame is written to the shim, then with the final record when the notification settles. If the connection ends after a first record that already shows `written` or `failed` (a fast ack), that record is the outcome. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends one request per run.
+`notify <channel-id> <content>` first sends the tools hint as a `notify` request with `ifFirst`: `Before anything else, call ToolSearch with the query "select:SendMessage"; this loads your full tool and skill lists.` If it is the channel's first notification, the router sends it and `notify` waits for it to settle; otherwise the router sends nothing and answers `body: null` at once. A hint that ends `failed` or isn't confirmed ends the command with exit 1 and nothing on stdout, without sending `<content>`. Then `notify` sends `<content>` in one `notify` request. The router answers with the record as of the write once the frame is written to the shim, then with the final record when the notification settles. If the connection ends after a first record that already shows `written` or `failed` (a fast ack), that record is the outcome. The router settles every notification within its ack timeout (5 s), so the command normally ends within about 5 s; `--timeout` is a safety limit. The command sends `<content>` once per run.
 
 | Scenario | Given | When | Then |
 |---|---|---|---|
-| **AC-16 Written** | A connected channel whose shim acks | `notify ch "text"` | One request. The `written` record printed, exit 0 |
-| AC-17 Failed | The notification ends `failed` (`timeout`, `channel_lost` or `shim_error`) | `notify ch "text"` | One request. The record printed, exit 1 with `failureReason` |
+| **AC-16 Written** | A connected channel whose shim acks, which has had a notification | `notify ch "text"` | The hint request sends nothing; one request with the content. The `written` record printed, exit 0 |
+| AC-17 Failed | The notification ends `failed` (`timeout`, `channel_lost` or `shim_error`) | `notify ch "text"` | The content sent once. The record printed, exit 1 with `failureReason` |
 | AC-18 Not connected | No such channel | `notify ch "text"` | Exit 1 with `channel_not_found`. Nothing printed on stdout |
 | AC-19 Outcome not observed | The final record doesn't arrive before `--timeout`, or the connection ends after `sent` (for example, `serve` stopped) | `notify --timeout 1s ch "text"` | The record as of the write printed, exit 1, `not confirmed; not resent` |
+| **AC-27 First notification** | A channel that has had no notification | `notify ch "text"` | The hint, then the content, as two notifications in that order; the content is sent once the hint is `written`. The content's record printed, exit 0 |
+| AC-28 Hint fails | The hint ends `failed` or isn't confirmed | `notify ch "text"` | Exit 1, `tools hint: … content not sent`. Nothing on stdout; the content isn't sent |
+| AC-29 One hint per channel | The channel has had a notification (through either door), or several `notify` runs start on a fresh channel at once | `notify ch "text"` | No further hint: of concurrent runs, exactly one sends it |
 | AC-20 Content stays private | Any of AC-16 to AC-19 | Inspect the logs of `serve` and the shim, and `notify`'s own messages | The content never appears. The flag parser's messages about a malformed command line may repeat the arguments |
 
 ### PoC acceptance (D-12, manual, real Claude Code)
@@ -260,6 +263,7 @@ The client commands keep no state, and the MCP config is passed inline, so they 
 | Verify `resume` by the channel's session ID (D-14 match) | Trust the launch | The only observable sign of a copy. It reuses P-2 as it is |
 | Refuse when the open-session lookup fails | Launch anyway | A second process on one conversation interleaves its history (C-3); a reported failure costs only a retry |
 | Refuse every open session, followed or not | Print the following channel's status when a channel already follows it | One rule, with no status read per channel |
+| The tools hint sent by `notify`, as its own notification, on a channel's first notification decided by the router | `start` and `resume` priming the session; a convention for callers; the client checking `status` | Every caller of `notify` gets it, and the caller's content is unchanged. The router's atomic claim sends one hint even for concurrent runs, while `status` waits for the session lookup and races. HTTP callers get no hint |
 | First prompt through `notify` | The prompt after `--` | One delivery path, no prompt text in the Terminal command or `ps`, and `--` stays free for extra claude args |
 | Unknown ID found by the timeout | Looking for `<id>.jsonl` under `~/.claude/projects` | No dependence on an undocumented file layout. The cost is a slow error |
 | Single quotes for the login shell | AppleScript-level escaping | One rule (`'` → `'\''`) covers sh, bash and zsh. A fish login shell isn't supported |
@@ -287,12 +291,13 @@ Results, 2026-11-30:
 
 | Scenarios | Test |
 |---|---|
-| AC-21 to AC-24 | Unit tests in `internal/router` for the control listener on a temp socket: each op's frames, each error, a client closing mid-wait (with `goleak`), and bodies compared with the HTTP handlers' for the same state. Codec tests and fuzz seeds in `internal/link` for the new frames |
-| AC-1 to AC-6, AC-8 to AC-14, AC-16 to AC-20 | Unit tests in `internal/client`, table-driven: a fake control server on a temp socket that scripts frames and records requests, a fake `Open` that records the command, and a fake `List` returning scripted snapshots. Each asserts the exit-relevant error, the stdout object, the number of `Open` calls and requests, and that content never reaches the log buffer |
+| AC-21 to AC-24, AC-29 | Unit tests in `internal/router` for the control listener on a temp socket: each op's frames, each error, a client closing mid-wait (with `goleak`), bodies compared with the HTTP handlers' for the same state, and `ifFirst` (first, not first, after an HTTP notification, concurrent requests). Codec tests and fuzz seeds in `internal/link` for the new frames |
+| AC-1 to AC-6, AC-8 to AC-14, AC-16 to AC-20, AC-27, AC-28 | Unit tests in `internal/client`, table-driven: a fake control server on a temp socket that scripts frames and records requests, a fake `Open` that records the command, and a fake `List` returning scripted snapshots. Each asserts the exit-relevant error, the stdout object, the number of `Open` calls and requests, and that content never reaches the log buffer |
 | AC-4, AC-12, and the exit-code mapping | Unit tests in `cmd/yasdef-channel-router` for flag parsing |
 | AC-7 | Integration test: build the command with `internal/client`, run it with `/bin/sh -c` and a fake `claude` that writes its arguments and environment to a file |
-| AC-16, AC-20, AC-21 | Integration test: the real binary's `notify` against a real `serve` and a shim driven by the existing fake MCP client (`startShim`, `handshake` in [helpers_test.go](../../test/integration/helpers_test.go)); `control.sock` appears with mode 0600 and goes on shutdown. AC-17 stays unit-only: a real shim always acks |
+| AC-16, AC-20, AC-21, AC-27, AC-29 | Integration test: the real binary's `notify` against a real `serve` and a shim driven by the existing fake MCP client (`startShim`, `handshake` in [helpers_test.go](../../test/integration/helpers_test.go)); `control.sock` appears with mode 0600 and goes on shutdown. AC-17 stays unit-only: a real shim always acks |
 | AC-25, AC-26, C-1 to C-4 | Manual, real Claude Code, run as an experiment in `review42_experiments` like M7's checks |
+| The tools hint's effect | Manual: E6a rerun without a hint of its own; the implementer replies with SendMessage |
 
 Spec updates, each in the change that adds the behaviour:
 

@@ -25,6 +25,8 @@ type channel struct {
 
 	mu    sync.Mutex
 	stats channelStats
+	// firstClaimed is set by the one notify with ifFirst that may send.
+	firstClaimed bool
 }
 
 type channelStats struct {
@@ -36,6 +38,18 @@ func (c *channel) countSent() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.stats.sent++
+}
+
+// claimFirst reports whether the channel has had no notification and no
+// earlier claim, and claims it, so concurrent requests send at most one.
+func (c *channel) claimFirst() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.stats.sent > 0 || c.firstClaimed {
+		return false
+	}
+	c.firstClaimed = true
+	return true
 }
 
 func (c *channel) countOutcome(state string, at time.Time) {

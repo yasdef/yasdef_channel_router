@@ -29,8 +29,10 @@ func TestRoundTrip(t *testing.T) {
 		// The control socket's forms are the ones in control-api.md.
 		{"request", Request{Op: "notify", ChannelID: "reviewer", Content: "Review the diff."}, `{"type":"request","op":"notify","channelId":"reviewer","content":"Review the diff."}`},
 		{"request without fields", Request{Op: "channels"}, `{"type":"request","op":"channels"}`},
+		{"request if first", Request{Op: "notify", ChannelID: "reviewer", Content: "hint", IfFirst: true}, `{"type":"request","op":"notify","channelId":"reviewer","content":"hint","ifFirst":true}`},
 		{"event", Event{Body: []byte(`{"state":"sent"}`)}, `{"type":"event","body":{"state":"sent"}}`},
 		{"result", Result{Body: []byte(`{"channels":[]}`)}, `{"type":"result","body":{"channels":[]}}`},
+		{"result without body", Result{Body: []byte(`null`)}, `{"type":"result","body":null}`},
 		{"control error", Error{Code: "channel_not_found", Message: "gone"}, `{"type":"error","code":"channel_not_found","message":"gone"}`},
 	}
 	for _, tt := range tests {
