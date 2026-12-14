@@ -7,7 +7,7 @@ A local router that pushes prompts into **running Claude Code sessions** through
 coordinator ──HTTP──▶ router (serve) ──unix socket──▶ shim (channel) ──stdio MCP──▶ Claude Code session
 ```
 
-**Status:** MVP code present (spec v0.2). The router (`serve`) and the shim (`channel`) are built and tested, and the manual smoke test passed against Claude Code 2.1.318 (spec/README.md, "Results (M5)").
+**Status:** release v0.2.0. The router (`serve`) and the shim (`channel`) are built and tested, and the manual smoke test passed against Claude Code 2.1.318 (spec/README.md, "Results (M5)"). The client commands `notify`, `session start` and `session resume` launch visible sessions and deliver prompts through the router's control socket (P-3a, milestone M8).
 
 To try it by hand, follow [QUICK_DEMO.md](QUICK_DEMO.md): an implementer and a reviewer session driven by the router's commands, started fresh or with a resumed conversation.
 
@@ -54,3 +54,7 @@ The API has no token: it listens on loopback only and guards against web pages (
 ## Consumers
 
 - `review42_experiments`, experiment E1b: the coordinator sends a second prompt to the running session `implementer_<uuid>`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
